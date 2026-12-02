@@ -1,0 +1,103 @@
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+export interface ExtractedPdfPage {
+  pageNumber: number;
+  imageDataUrl: string;
+  width: number;
+  height: number;
+}
+
+export async function extractPdfToImages(
+  file: File,
+  options?: {
+    maxPages?: number;
+    scale?: number;
+    onProgress?: (current: number, total: number) => void;
+  }
+): Promise<ExtractedPdfPage[]> {
+  const maxPages = options?.maxPages ?? 16;
+  const scale = options?.scale ?? 1.65;
+
+  const buffer = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+  const pdf = await loadingTask.promise;
+
+  const totalToExtract = Math.min(pdf.numPages, maxPages);
+  const pages: ExtractedPdfPage[] = [];
+
+  for (let pageNum = 1; pageNum <= totalToExtract; pageNum++) {
+    options?.onProgress?.(pageNum, totalToExtract);
+    const page = await pdf.getPage(pageNum);
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not initialize 2D canvas for PDF rendering.');
+    }
+
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({
+      canvasContext: ctx,
+      viewport,
+      canvas,
+    }).promise;
+
+    let imageDataUrl = canvas.toDataURL('image/png');
+    if (imageDataUrl.length > 550_000) {
+      imageDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    }
+    if (imageDataUrl.length > 750_000) {
+      imageDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    }
+    pages.push({
+      pageNumber: pageNum,
+      imageDataUrl,
+      width: canvas.width,
+      height: canvas.height,
+    });
+  }
+
+  return pages;
+}
+
+export async function rasterizeImageToPngDataUrl(
+  imageUrl: string,
+  targetWidth = 1000
+): Promise<string> {
+  if (imageUrl.startsWith('data:image/png;base64,')) {
+    return imageUrl;
+  }
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const ratio = img.naturalHeight / Math.max(1, img.naturalWidth);
+      const width = targetWidth;
+      const height = Math.round(width * ratio);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas context unavailable'));
+        return;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => reject(new Error('Failed to load page image for rasterization.'));
+    img.src = imageUrl;
+  });
+}

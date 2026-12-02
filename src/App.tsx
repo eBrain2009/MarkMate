@@ -1,0 +1,501 @@
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AuthPage } from './components/AuthPage';
+import { LibraryView } from './components/LibraryView';
+import { ProfileView } from './components/ProfileView';
+import { Sidebar, type WorkspaceTab } from './components/Sidebar';
+import { SpeakingLabView } from './components/SpeakingLabView';
+import { StudioView } from './components/StudioView';
+import {
+  SubscriptionView,
+  type DodoStatus,
+} from './components/SubscriptionView';
+import { UploadView } from './components/UploadView';
+import { auth } from './firebase';
+import {
+  activateProPlanInFirestore,
+  ensureUserProfile,
+  subscribeFirestorePapers,
+  subscribePublicProfile,
+  subscribeUserSubscription,
+  toggleFirestorePaperShare,
+  togglePaperLike,
+} from './services/firestoreService';
+import type {
+  PaperEngagement,
+  PastPaper,
+  PublicProfile,
+  SubscriptionState,
+} from './types';
+import { FREE_PREVIEW_LIMIT } from './utils/quota';
+
+function createDefaultGuestSubscription(): SubscriptionState {
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const end = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)
+  );
+  return {
+    planId: 'starter_free',
+    planName: 'Starter Preview',
+    priceUsdMonthly: 0,
+    checksLimit: FREE_PREVIEW_LIMIT,
+    checksUsed: 0,
+    billingCycleStart: start.toISOString(),
+    billingCycleEnd: end.toISOString(),
+    status: 'active',
+    ledger: [],
+  };
+}
+
+const DEFAULT_DODO_STATUS: DodoStatus = {
+  configured: false,
+  webhookConfigured: false,
+  environment: 'test_mode',
+  priceUsd: 20,
+  monthlyLimit: 50,
+};
+
+export default function App() {
+  const initialBrowse = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('browse') === '1' || params.get('autostart') === '1';
+  }, []);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [explorePublic, setExplorePublic] = useState(initialBrowse);
+  const [verificationTick, setVerificationTick] = useState(0);
+
+  const [firestorePapers, setFirestorePapers] = useState<PastPaper[]>([]);
+  const [localOverlayMap, setLocalOverlayMap] = useState<
+    Record<string, PastPaper>
+  >({});
+  const [engagementMap, setEngagementMap] = useState<
+    Record<string, PaperEngagement>
+  >({});
+  const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(
+    null
+  );
+  const [subscription, setSubscription] = useState<SubscriptionState>(
+    createDefaultGuestSubscription
+  );
+  const [dodoStatus, setDodoStatus] = useState<DodoStatus>(DEFAULT_DODO_STATUS);
+  const [confirmingPayment, setConfirmingPayment] = useState(false);
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('library');
+  const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
+  const [selectedProfileUid, setSelectedProfileUid] = useState<string | null>(
+    null
+  );
+  const [focusCommentsNonce, setFocusCommentsNonce] = useState(0);
+
+  const confirmedSessionRef = useRef<string | null>(null);
+
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser?.emailVerified) {
+        setExplorePublic(true);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Fetch Dodo Payments server configuration status
+  useEffect(() => {
+    fetch('/api/payments/dodo/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: DodoStatus | null) => {
+        if (data) setDodoStatus(data);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Provision & subscribe to Firestore user profile, public channel & ledger when verified
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) {
+      setSubscription(createDefaultGuestSubscription());
+      setCurrentProfile(null);
+      return;
+    }
+
+    let cancelled = false;
+    let unsubSub: (() => void) | undefined;
+    let unsubPublic: (() => void) | undefined;
+
+    void ensureUserProfile(user).then(() => {
+      if (cancelled) return;
+      unsubSub = subscribeUserSubscription(user.uid, (nextSub) => {
+        setSubscription(nextSub);
+      });
+      unsubPublic = subscribePublicProfile(user.uid, (nextPublic) => {
+        setCurrentProfile(nextPublic);
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (unsubSub) unsubSub();
+      if (unsubPublic) unsubPublic();
+    };
+  }, [authReady, user, verificationTick]);
+
+  // Subscribe to Firestore shared + owned papers whenever user enters workspace
+  const inWorkspace = Boolean(
+    (user && user.emailVerified) || explorePublic
+  );
+
+  useEffect(() => {
+    if (!authReady || !inWorkspace) return;
+    const uid = user?.emailVerified ? user.uid : null;
+    const unsub = subscribeFirestorePapers(uid, (docs) => {
+      setFirestorePapers(docs);
+    });
+    return () => unsub();
+  }, [authReady, inWorkspace, user]);
+
+  // Handle Dodo Payments checkout redirect confirmation (?dodo_status=success&session_id=...)
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) return;
+    const params = new URLSearchParams(window.location.search);
+    const dodoResult = params.get('dodo_status');
+    const sessionId =
+      params.get('session_id') ||
+      params.get('checkout_session_id') ||
+      params.get('payment_id');
+
+    if (
+      dodoResult === 'success' &&
+      sessionId &&
+      confirmedSessionRef.current !== sessionId
+    ) {
+      confirmedSessionRef.current = sessionId;
+      setActiveTab('billing');
+      setConfirmingPayment(true);
+
+      void (async () => {
+        try {
+          const idToken = await user.getIdToken();
+          const res = await fetch('/api/payments/dodo/confirm', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ sessionId }),
+          });
+          const payload = (await res.json()) as {
+            verified?: boolean;
+            sessionId?: string;
+            error?: string;
+          };
+
+          if (res.ok && payload.verified) {
+            await activateProPlanInFirestore(
+              user.uid,
+              subscription.checksUsed,
+              sessionId
+            );
+            setPaymentNotice(
+              'MarkMate Pro ($20/month · 50 checks) is now active via Dodo Payments.'
+            );
+          } else {
+            setPaymentNotice(
+              payload.error ??
+                'Payment confirmation pending webhook verification.'
+            );
+          }
+        } catch {
+          setPaymentNotice(
+            'Unable to verify Dodo checkout session automatically; refresh once payment settles.'
+          );
+        } finally {
+          setConfirmingPayment(false);
+          const cleanUrl = window.location.pathname;
+          window.history.replaceState({}, '', cleanUrl);
+        }
+      })();
+    }
+  }, [authReady, user, subscription.checksUsed]);
+
+  // Merge live Firestore documents with active-session overlays and engagement counts
+  const papers = useMemo(() => {
+    const map = new Map<string, PastPaper>();
+    for (const p of firestorePapers) {
+      map.set(p.id, localOverlayMap[p.id] ?? p);
+    }
+    for (const [id, p] of Object.entries(localOverlayMap)) {
+      if (!map.has(id)) {
+        map.set(id, p);
+      }
+    }
+    return Array.from(map.values())
+      .map((p) => {
+        const eng = engagementMap[p.id];
+        if (!eng) return p;
+        return {
+          ...p,
+          likeCount: eng.likeCount,
+          likedByMe: eng.likedByMe,
+          commentCount: eng.commentCount,
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [firestorePapers, localOverlayMap, engagementMap]);
+
+  const selectedPaper = useMemo(
+    () => papers.find((p) => p.id === selectedPaperId) ?? papers[0] ?? null,
+    [papers, selectedPaperId]
+  );
+
+  function handleOpenPaper(paperId: string, focusComments = false) {
+    setSelectedPaperId(paperId);
+    setActiveTab('studio');
+    if (focusComments) {
+      setFocusCommentsNonce((n) => n + 1);
+    }
+  }
+
+  function handleOpenProfile(ownerId: string) {
+    setSelectedProfileUid(ownerId);
+    setActiveTab('profile');
+  }
+
+  function handleOpenMyChannel() {
+    if (!user?.emailVerified) {
+      setExplorePublic(false);
+      return;
+    }
+    setSelectedProfileUid(user.uid);
+    setActiveTab('profile');
+  }
+
+  const handleEngagementChanged = useCallback(
+    (paperId: string, engagement: PaperEngagement) => {
+      setEngagementMap((prev) => {
+        const existing = prev[paperId];
+        if (
+          existing &&
+          existing.likeCount === engagement.likeCount &&
+          existing.likedByMe === engagement.likedByMe &&
+          existing.commentCount === engagement.commentCount
+        ) {
+          return prev;
+        }
+        return { ...prev, [paperId]: engagement };
+      });
+    },
+    []
+  );
+
+  async function handleToggleLike(paper: PastPaper) {
+    if (!user?.emailVerified) {
+      setExplorePublic(false);
+      return;
+    }
+
+    const currentlyLiked = Boolean(paper.likedByMe);
+    const prevCount = paper.likeCount ?? 0;
+    const optimistic: PaperEngagement = {
+      likeCount: Math.max(0, prevCount + (currentlyLiked ? -1 : 1)),
+      likedByMe: !currentlyLiked,
+      commentCount: paper.commentCount ?? 0,
+    };
+    setEngagementMap((prev) => ({ ...prev, [paper.id]: optimistic }));
+
+    try {
+      await togglePaperLike(user.uid, paper, currentlyLiked);
+    } catch {
+      setEngagementMap((prev) => ({
+        ...prev,
+        [paper.id]: {
+          likeCount: prevCount,
+          likedByMe: currentlyLiked,
+          commentCount: paper.commentCount ?? 0,
+        },
+      }));
+    }
+  }
+
+  async function handleToggleShare(paperId: string, nextShared: boolean) {
+    const target = papers.find((p) => p.id === paperId);
+    if (!target || !user?.emailVerified || target.ownerId !== user.uid) return;
+    await toggleFirestorePaperShare(target, nextShared);
+  }
+
+  function handlePaperCreated(newPaper: PastPaper) {
+    setLocalOverlayMap((prev) => ({ ...prev, [newPaper.id]: newPaper }));
+    setSelectedPaperId(newPaper.id);
+    setActiveTab('studio');
+  }
+
+  const handlePaperUpdated = useCallback((updated: PastPaper) => {
+    setLocalOverlayMap((prev) => ({ ...prev, [updated.id]: updated }));
+    setSelectedPaperId(updated.id);
+  }, []);
+
+  async function handleSignOut() {
+    await signOut(auth);
+    setExplorePublic(false);
+    setLocalOverlayMap({});
+    setEngagementMap({});
+    setFirestorePapers([]);
+    setSelectedProfileUid(null);
+    setActiveTab('library');
+  }
+
+  async function handleVerificationRefreshed() {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    if (auth.currentUser.emailVerified) {
+      setUser(auth.currentUser);
+      setVerificationTick((n) => n + 1);
+      setExplorePublic(true);
+    }
+  }
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex items-center gap-3 text-sm font-medium text-slate-600">
+          <Loader2
+            className="h-5 w-5 animate-spin text-blue-800"
+            aria-hidden="true"
+          />
+          <span>Connecting to MarkMate...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Show minimal split-screen AuthPage when signed out (or unverified) unless browsing public library
+  if (!inWorkspace) {
+    return (
+      <AuthPage
+        currentUser={user}
+        onExplorePublic={() => setExplorePublic(true)}
+        onVerificationRefreshed={handleVerificationRefreshed}
+      />
+    );
+  }
+
+  const breadcrumbLabel =
+    activeTab === 'library'
+      ? 'Shared Library'
+      : activeTab === 'studio'
+        ? `Paper Studio / ${selectedPaper?.paperCode ?? 'Select Paper'}`
+        : activeTab === 'speaking'
+          ? 'English Speaking Lab'
+          : activeTab === 'upload'
+            ? 'Upload & PDF Extractor'
+            : activeTab === 'profile'
+              ? 'Creator Channel'
+              : 'Plan & Usage ($20/mo)';
+
+  const activeProfileUid =
+    selectedProfileUid ?? (user?.emailVerified ? user.uid : null);
+
+  return (
+    <div className="flex min-h-screen flex-col lg:flex-row bg-slate-50 text-slate-900">
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        subscription={subscription}
+        user={user?.emailVerified ? user : null}
+        onSignOut={() => void handleSignOut()}
+        onRequireAuth={() => setExplorePublic(false)}
+        onOpenMyChannel={handleOpenMyChannel}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Workspace Header Bar */}
+        <header className="hidden lg:flex h-16 items-center justify-between gap-8 border-b border-slate-200 bg-white px-8">
+          <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
+            <span className="font-medium text-slate-900">Workspace</span>
+            <span aria-hidden="true">/</span>
+            <span className="truncate">{breadcrumbLabel}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('upload')}
+            className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            Upload Past Paper
+          </button>
+        </header>
+
+        <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {activeTab === 'library' && (
+            <LibraryView
+              papers={papers}
+              currentUserId={user?.emailVerified ? user.uid : null}
+              onOpenPaper={handleOpenPaper}
+              onOpenProfile={handleOpenProfile}
+              onToggleLike={handleToggleLike}
+              onToggleShare={handleToggleShare}
+              onGoToUpload={() => setActiveTab('upload')}
+            />
+          )}
+
+          {activeTab === 'studio' && (
+            <StudioView
+              user={user?.emailVerified ? user : null}
+              currentProfile={currentProfile}
+              paper={selectedPaper}
+              subscription={subscription}
+              focusCommentsNonce={focusCommentsNonce}
+              onPaperUpdated={handlePaperUpdated}
+              onEngagementChanged={handleEngagementChanged}
+              onToggleLike={handleToggleLike}
+              onOpenProfile={handleOpenProfile}
+              onGoToLibrary={() => setActiveTab('library')}
+              onGoToBilling={() => setActiveTab('billing')}
+              onRequireAuth={() => setExplorePublic(false)}
+            />
+          )}
+
+          {activeTab === 'speaking' && <SpeakingLabView />}
+
+          {activeTab === 'upload' && (
+            <UploadView
+              user={user?.emailVerified ? user : null}
+              defaultAuthorName={currentProfile?.displayName}
+              onPaperCreated={handlePaperCreated}
+              onRequireAuth={() => setExplorePublic(false)}
+            />
+          )}
+
+          {activeTab === 'profile' && activeProfileUid && (
+            <ProfileView
+              profileUserId={activeProfileUid}
+              currentUser={user?.emailVerified ? user : null}
+              papers={papers}
+              onOpenPaper={(paperId) => handleOpenPaper(paperId)}
+              onToggleLike={handleToggleLike}
+              onToggleShare={handleToggleShare}
+              onBackToLibrary={() => setActiveTab('library')}
+              onGoToUpload={() => setActiveTab('upload')}
+            />
+          )}
+
+          {activeTab === 'billing' && (
+            <SubscriptionView
+              user={user?.emailVerified ? user : null}
+              subscription={subscription}
+              dodoStatus={dodoStatus}
+              confirmingPayment={confirmingPayment}
+              paymentNotice={paymentNotice}
+              onRequireAuth={() => setExplorePublic(false)}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

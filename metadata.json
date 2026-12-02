@@ -1,0 +1,6 @@
+{
+  "name": "MarkMate",
+  "description": "Share past papers across Cambridge, Edexcel, and major exam boards, extract PDFs to images, search live marking schemes, and generate AI examiner-annotated feedback.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

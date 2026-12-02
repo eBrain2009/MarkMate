@@ -1,0 +1,544 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated MarkMate user profile and monthly subscription state.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["pro_20", "starter_free"]
+        },
+        "planName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "priceUsdMonthly": {
+          "type": "number"
+        },
+        "checksLimit": {
+          "type": "integer"
+        },
+        "checksUsed": {
+          "type": "integer"
+        },
+        "billingCycleStart": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "billingCycleEnd": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "limit_reached"]
+        },
+        "dodoSessionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "planId",
+        "planName",
+        "priceUsdMonthly",
+        "checksLimit",
+        "checksUsed",
+        "billingCycleStart",
+        "billingCycleEnd",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CheckLedgerEntry": {
+      "title": "CheckLedgerEntry",
+      "description": "Immutable record of a single past paper check deducted from a user's monthly quota.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "board": {
+          "type": "string",
+          "enum": ["Cambridge CAIE", "Edexcel", "AQA", "OCR", "IB", "WJEC"]
+        },
+        "paperCode": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "pageNumber": {
+          "type": "integer"
+        },
+        "checkedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        },
+        "scoreAwarded": {
+          "type": "integer"
+        },
+        "scoreTotal": {
+          "type": "integer"
+        },
+        "sourcesCount": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "paperId",
+        "paperTitle",
+        "board",
+        "paperCode",
+        "pageNumber",
+        "checkedAt",
+        "scoreAwarded",
+        "scoreTotal",
+        "sourcesCount"
+      ]
+    },
+    "PastPaperDoc": {
+      "title": "PastPaperDoc",
+      "description": "Past paper metadata shared in the library or stored privately by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sharedBy": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "board": {
+          "type": "string",
+          "enum": ["Cambridge CAIE", "Edexcel", "AQA", "OCR", "IB", "WJEC"]
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "paperCode": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "session": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "level": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "isCommunityShared": {
+          "type": "boolean"
+        },
+        "totalMarks": {
+          "type": "integer"
+        },
+        "pageCount": {
+          "type": "integer"
+        },
+        "checkCount": {
+          "type": "integer"
+        },
+        "markSchemeSummary": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "markSchemeSources": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "sharedBy",
+        "title",
+        "board",
+        "subject",
+        "paperCode",
+        "session",
+        "level",
+        "isCommunityShared",
+        "totalMarks",
+        "pageCount",
+        "checkCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaperPageDoc": {
+      "title": "PaperPageDoc",
+      "description": "Extracted page image and examiner annotation state belonging to a PastPaperDoc.",
+      "type": "object",
+      "properties": {
+        "pageNumber": {
+          "type": "integer"
+        },
+        "paperId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isCommunityShared": {
+          "type": "boolean"
+        },
+        "originalImageUrl": {
+          "type": "string",
+          "maxLength": 850000
+        },
+        "annotatedImageUrl": {
+          "type": "string",
+          "maxLength": 850000
+        },
+        "annotations": {
+          "type": "array"
+        },
+        "criteria": {
+          "type": "array"
+        },
+        "pageScoreAwarded": {
+          "type": "integer"
+        },
+        "pageScoreTotal": {
+          "type": "integer"
+        },
+        "lastCheckedAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "pageNumber",
+        "paperId",
+        "ownerId",
+        "isCommunityShared",
+        "originalImageUrl",
+        "annotations",
+        "criteria"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public YouTube-style creator channel profile without private PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "handle": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_.]+$"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "specialtyBoards": {
+          "type": "array"
+        },
+        "accentTheme": {
+          "type": "string",
+          "enum": ["slate", "blue", "emerald", "amber"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "handle",
+        "bio",
+        "specialtyBoards",
+        "accentTheme",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaperLike": {
+      "title": "PaperLike",
+      "description": "Single like record per authenticated user on a past paper.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isCommunityShared": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "paperId",
+        "paperOwnerId",
+        "isCommunityShared",
+        "createdAt"
+      ]
+    },
+    "PaperComment": {
+      "title": "PaperComment",
+      "description": "Community discussion comment posted on a past paper.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isCommunityShared": {
+          "type": "boolean"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "authorHandle": {
+          "type": "string",
+          "maxLength": 36
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "paperId",
+        "paperOwnerId",
+        "isCommunityShared",
+        "authorId",
+        "authorName",
+        "authorHandle",
+        "text",
+        "createdAt"
+      ]
+    },
+    "SpeakingSession": {
+      "title": "SpeakingSession",
+      "description": "Completed English speaking exam practice session, transcript, and AI examiner evaluation marks.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examBoard": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scriptTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "overallAwarded": {
+          "type": "integer"
+        },
+        "overallMax": {
+          "type": "integer"
+        },
+        "cefrBand": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "overallVerdict": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "criteria": {
+          "type": "array"
+        },
+        "strengths": {
+          "type": "array"
+        },
+        "improvements": {
+          "type": "array"
+        },
+        "transcript": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "examBoard",
+        "scriptTitle",
+        "durationSeconds",
+        "overallAwarded",
+        "overallMax",
+        "cefrBand",
+        "overallVerdict",
+        "criteria",
+        "strengths",
+        "improvements",
+        "transcript",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile and subscription quota document."
+    },
+    "/users/{userId}/ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/CheckLedgerEntry" },
+      "description": "User's private monthly past-paper check ledger."
+    },
+    "/users/{userId}/speakingSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/SpeakingSession" },
+      "description": "User's private English speaking exam practice history and AI evaluation marks."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public creator channel profile page metadata (strictly non-PII)."
+    },
+    "/papers/{paperId}": {
+      "schema": { "$ref": "#/entities/PastPaperDoc" },
+      "description": "Uploaded past paper metadata (publicly readable when isCommunityShared is true, otherwise owner-only)."
+    },
+    "/papers/{paperId}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/PaperPageDoc" },
+      "description": "Individual extracted page image and examiner annotations for a past paper."
+    },
+    "/papers/{paperId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/PaperLike" },
+      "description": "User likes on a past paper (one document per user ID)."
+    },
+    "/papers/{paperId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PaperComment" },
+      "description": "User discussion comments on a past paper."
+    }
+  }
+}

@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildMarkSchemeQuery,
+  filterPastPapers,
+  normalizePaperCode,
+  sanitizeAnnotations,
+  summarizePageScore,
+} from './papers.ts';
+import type { PastPaper } from '../types.ts';
+
+const SAMPLE_PAPERS: PastPaper[] = [
+  {
+    id: 'p1',
+    title: 'Pure Mathematics 3 (Paper 32)',
+    board: 'Cambridge CAIE',
+    subject: 'Mathematics',
+    paperCode: '9709/32',
+    session: 'May/June 2024',
+    level: 'A-Level',
+    sharedBy: 'Dr. A. Rahman',
+    isCommunityShared: true,
+    createdAt: '2026-11-28T10:00:00.000Z',
+    totalMarks: 75,
+    checkCount: 14,
+    pages: [],
+  },
+  {
+    id: 'p2',
+    title: 'Pure Mathematics 1 (9MA0/01)',
+    board: 'Edexcel',
+    subject: 'Mathematics',
+    paperCode: '9MA0/01',
+    session: 'June 2024',
+    level: 'A-Level',
+    sharedBy: 'S. Patel',
+    isCommunityShared: false,
+    createdAt: '2026-11-29T10:00:00.000Z',
+    totalMarks: 100,
+    checkCount: 5,
+    pages: [],
+  },
+];
+
+test('normalizePaperCode trims and uppercases paper codes', () => {
+  assert.equal(normalizePaperCode('  9709 / 32  '), '9709 / 32');
+  assert.equal(normalizePaperCode('9ma0/01'), '9MA0/01');
+});
+
+test('filterPastPapers filters by exam board, query, and sharedOnly', () => {
+  assert.equal(
+    filterPastPapers(SAMPLE_PAPERS, { board: 'Cambridge CAIE', query: '' }).length,
+    1
+  );
+  assert.equal(
+    filterPastPapers(SAMPLE_PAPERS, { board: 'All', query: '9ma0' }).length,
+    1
+  );
+  assert.equal(
+    filterPastPapers(SAMPLE_PAPERS, {
+      board: 'All',
+      query: '',
+      sharedOnly: true,
+    }).length,
+    1
+  );
+});
+
+test('sanitizeAnnotations clamps coordinates within 0..1000 canvas bounds', () => {
+  const result = sanitizeAnnotations([
+    { kind: 'tick', x: 1400, y: -50, markCode: 'M1', label: 'Correct substitution', tone: 'awarded' },
+  ]);
+  assert.equal(result[0].x, 950);
+  assert.equal(result[0].y, 40);
+  assert.equal(result[0].markCode, 'M1');
+  assert.equal(result[0].tone, 'awarded');
+});
+
+test('summarizePageScore caps awarded marks at maxMarks and totals accurately', () => {
+  const summary = summarizePageScore([
+    { question: '1(a)', awardedMarks: 3, maxMarks: 3, schemePoints: [], examinerNote: '' },
+    { question: '1(b)', awardedMarks: 9, maxMarks: 4, schemePoints: [], examinerNote: '' },
+  ]);
+  assert.deepEqual(summary, { awarded: 7, total: 7 });
+});
+
+test('buildMarkSchemeQuery constructs board-specific mark scheme query', () => {
+  const q = buildMarkSchemeQuery(SAMPLE_PAPERS[0], 2);
+  assert.match(q, /Cambridge CAIE/);
+  assert.match(q, /9709\/32/);
+  assert.match(q, /mark scheme/i);
+});
