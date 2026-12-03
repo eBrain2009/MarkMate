@@ -6,6 +6,7 @@ import type { ExamBoard, PastPaper } from '../types';
 import { EXAM_BOARDS, normalizePaperCode } from '../utils/papers';
 import {
   extractPdfToImages,
+  MAX_PDF_PAGES,
   type ExtractedPdfPage,
 } from '../utils/pdfExtractor';
 
@@ -45,20 +46,29 @@ export function UploadView({
   } | null>(null);
   const [extractedPages, setExtractedPages] = useState<ExtractedPdfPage[]>([]);
   const [sourceFilename, setSourceFilename] = useState('');
+  const [pageCapNotice, setPageCapNotice] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   async function processPdfFile(file: File) {
     setErrorMsg(null);
+    setPageCapNotice(null);
     setExtracting(true);
     setSourceFilename(file.name);
     setExtractProgress({ current: 0, total: 1 });
 
     try {
       const pages = await extractPdfToImages(file, {
-        maxPages: 12,
-        scale: 1.5,
+        maxPages: MAX_PDF_PAGES,
+        scale: 1.4,
+        onMeta: ({ totalPages }) => {
+          if (totalPages > MAX_PDF_PAGES) {
+            setPageCapNotice(
+              `Showing first ${MAX_PDF_PAGES} of ${totalPages} pages — maximum ${MAX_PDF_PAGES} pages per upload.`
+            );
+          }
+        },
         onProgress: (current, total) => setExtractProgress({ current, total }),
       });
 
@@ -226,8 +236,8 @@ export function UploadView({
                     Choose a PDF past paper or candidate script
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Supports Cambridge CAIE, Edexcel, AQA, OCR, IB, WJEC (up to
-                    12 pages per upload)
+                    Supports Cambridge CAIE, Edexcel, AQA, OCR, IB, WJEC (up to{' '}
+                    {MAX_PDF_PAGES} pages per upload)
                   </p>
                 </>
               )}
@@ -255,16 +265,27 @@ export function UploadView({
                 </span>
               </div>
             )}
+
+            {pageCapNotice && !extracting && (
+              <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                {pageCapNotice}
+              </p>
+            )}
           </div>
 
           {extractedPages.length > 0 && (
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <h2 className="font-display text-sm font-semibold text-slate-900">
-                Extracted Page Images ({extractedPages.length})
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-sm font-semibold text-slate-900">
+                  Extracted Page Images ({extractedPages.length})
+                </h2>
+                <span className="text-[11px] font-mono text-slate-500">
+                  All {extractedPages.length} pages ready
+                </span>
+              </div>
               <div
                 data-testid="extracted-pages-grid"
-                className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3"
+                className="mt-3 grid max-h-[460px] grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3"
               >
                 {extractedPages.map((page) => (
                   <div

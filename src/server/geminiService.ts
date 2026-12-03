@@ -60,6 +60,26 @@ function sanitizeHttpUrl(rawUri: string | undefined): string | null {
   }
 }
 
+function safeParseGeminiJson<T>(
+  rawText: string | undefined,
+  context: string
+): T {
+  let cleaned = (rawText ?? '{}').trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+  }
+  try {
+    return JSON.parse(cleaned || '{}') as T;
+  } catch {
+    throw new Error(
+      `Gemini returned malformed JSON while ${context}. Please retry.`
+    );
+  }
+}
+
 export interface ExaminerCheckResult {
   markSchemeSummary: string;
   markSchemeSources: MarkingSchemeSource[];
@@ -240,10 +260,10 @@ export async function runExaminerCheckWithWebSearch(params: {
     },
   });
 
-  const parsed = JSON.parse((analysisResponse.text ?? '{}').trim()) as {
+  const parsed = safeParseGeminiJson<{
     annotations?: Partial<ExaminerAnnotation>[];
     criteria?: MarkingCriterion[];
-  };
+  }>(analysisResponse.text, 'generating examiner annotations');
 
   const annotations = sanitizeAnnotations(parsed.annotations ?? []);
   const criteria: MarkingCriterion[] = Array.isArray(parsed.criteria)
@@ -268,6 +288,240 @@ export async function runExaminerCheckWithWebSearch(params: {
     pageScoreAwarded: score.awarded,
     pageScoreTotal: score.total,
   };
+}
+
+export interface BatchPageAnnotationResult {
+  pageNumber: number;
+  annotations: ExaminerAnnotation[];
+  criteria: MarkingCriterion[];
+  pageScoreAwarded: number;
+  pageScoreTotal: number;
+}
+
+export async function searchPaperMarkScheme(params: {
+  paper: PastPaper;
+  sampleImages?: string[];
+  focusNote?: string;
+}): Promise<{
+  markSchemeSummary: string;
+  markSchemeSources: MarkingSchemeSource[];
+}> {
+  const ai = createGeminiClient();
+  const query = buildMarkSchemeQuery(params.paper, 1);
+
+  const searchPrompt = [
+    `Search the web for the official marking scheme and examiner report for this entire past exam paper:`,
+    `Board: ${params.paper.board}`,
+    `Qualification: ${params.paper.level}`,
+    `Subject: ${params.paper.subject}`,
+    `Paper Code: ${params.paper.paperCode}`,
+    `Session: ${params.paper.session}`,
+    `Total Marks: ${params.paper.totalMarks}`,
+    `Search query hint: ${query}`,
+    params.focusNote ? `Candidate focus note: ${params.focusNote}` : '',
+    `Provide a comprehensive official marking scheme summary covering mark allocation codes (M1, A1, B1, C1, AO1/AO2/AO3), key required method steps across questions, acceptable alternatives, and common examiner deductions.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const searchParts: Array<
+    | { text: string }
+    | { inlineData: { mimeType: string; data: string } }
+  > = [];
+
+  for (const imgUrl of (params.sampleImages ?? []).slice(0, 2)) {
+    const inlineImg = parseInlineImage(imgUrl);
+    if (inlineImg) {
+      searchParts.push({ inlineData: inlineImg });
+    }
+  }
+  searchParts.push({ text: searchPrompt });
+
+  const searchResponse = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: { parts: searchParts },
+    config: {
+      tools: [{ googleSearch: {} }],
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+    },
+  });
+
+  const markSchemeSummary =
+    (searchResponse.text ?? '').trim() ||
+    `Marking guidance retrieved for ${params.paper.board} ${params.paper.paperCode}.`;
+
+  const rawChunks =
+    searchResponse.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  const seenUris = new Set<string>();
+  const markSchemeSources: MarkingSchemeSource[] = [];
+
+  for (const chunk of rawChunks) {
+    const uri = sanitizeHttpUrl(chunk.web?.uri);
+    if (!uri || seenUris.has(uri)) continue;
+    seenUris.add(uri);
+    markSchemeSources.push({
+      title: (chunk.web?.title ?? uri).slice(0, 140),
+      uri,
+    });
+  }
+
+  return { markSchemeSummary, markSchemeSources };
+}
+
+export async function annotatePaperPageBatch(params: {
+  paper: PastPaper;
+  markSchemeSummary: string;
+  pages: Array<{ pageNumber: number; pageImageDataUrl: string }>;
+  focusNote?: string;
+}): Promise<BatchPageAnnotationResult[]> {
+  if (params.pages.length === 0) return [];
+  const ai = createGeminiClient();
+
+  const pageNumbersList = params.pages.map((p) => p.pageNumber).join(', ');
+  const parts: Array<
+    | { text: string }
+    | { inlineData: { mimeType: string; data: string } }
+  > = [
+    {
+      text: [
+        `You are a senior ${params.paper.board} examiner marking pages [${pageNumbersList}] of ${params.paper.subject} (${params.paper.paperCode}, ${params.paper.session}).`,
+        `Use this official retrieved marking scheme guidance to mark every question and student working visible on EACH page image provided below:`,
+        `--- MARKING SCHEME ---`,
+        params.markSchemeSummary.slice(0, 3600),
+        `--- END MARKING SCHEME ---`,
+        params.focusNote ? `Candidate focus note: ${params.focusNote}` : '',
+        `Instructions per page:`,
+        `- Output one item inside 'pageResults' for EVERY page number in [${pageNumbersList}].`,
+        `- Coordinates are on a 0..1000 grid (x left->right, y top->bottom).`,
+        `- Place 'tick' annotations with markCode ('M1', 'A1', 'B1', etc.) near x ~ 660-760 aligned vertically with correct steps.`,
+        `- Place 'circle' annotations (width 120-260, height 32-60) directly over an error.`,
+        `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') near wrong conclusions.`,
+        `- Place concise 'note' annotations in the margin explaining exact deductions or full-mark confirmations.`,
+        `- If a page is strictly a cover sheet, blank lined sheet, or formula reference page with zero candidate solutions or questions, return an informative 'note' ('INFO', tone: 'guidance') and empty criteria [].`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  for (const p of params.pages) {
+    const inlineImg = parseInlineImage(p.pageImageDataUrl);
+    if (!inlineImg) continue;
+    parts.push({ text: `--- PAGE ${p.pageNumber} ---` });
+    parts.push({ inlineData: inlineImg });
+  }
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-4-hydrogen',
+    contents: { parts },
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          pageResults: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                pageNumber: { type: Type.INTEGER },
+                annotations: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      kind: { type: Type.STRING },
+                      markCode: { type: Type.STRING },
+                      label: { type: Type.STRING },
+                      x: { type: Type.NUMBER },
+                      y: { type: Type.NUMBER },
+                      width: { type: Type.NUMBER },
+                      height: { type: Type.NUMBER },
+                      tone: { type: Type.STRING },
+                    },
+                    required: ['kind', 'label', 'x', 'y', 'tone'],
+                  },
+                },
+                criteria: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      question: { type: Type.STRING },
+                      awardedMarks: { type: Type.NUMBER },
+                      maxMarks: { type: Type.NUMBER },
+                      schemePoints: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                      examinerNote: { type: Type.STRING },
+                    },
+                    required: [
+                      'question',
+                      'awardedMarks',
+                      'maxMarks',
+                      'schemePoints',
+                      'examinerNote',
+                    ],
+                  },
+                },
+              },
+              required: ['pageNumber', 'annotations', 'criteria'],
+            },
+          },
+        },
+        required: ['pageResults'],
+      },
+    },
+  });
+
+  const parsed = safeParseGeminiJson<{
+    pageResults?: Array<{
+      pageNumber?: number;
+      annotations?: Partial<ExaminerAnnotation>[];
+      criteria?: MarkingCriterion[];
+    }>;
+  }>(response.text, 'annotating page batch');
+
+  const resultMap = new Map<
+    number,
+    {
+      annotations?: Partial<ExaminerAnnotation>[];
+      criteria?: MarkingCriterion[];
+    }
+  >();
+
+  for (const item of parsed.pageResults ?? []) {
+    if (typeof item.pageNumber === 'number') {
+      resultMap.set(item.pageNumber, item);
+    }
+  }
+
+  return params.pages.map((p, idx) => {
+    const raw =
+      resultMap.get(p.pageNumber) ?? parsed.pageResults?.[idx] ?? {};
+    const annotations = sanitizeAnnotations(raw.annotations ?? []);
+    const criteria: MarkingCriterion[] = Array.isArray(raw.criteria)
+      ? raw.criteria.map((c) => ({
+          question: String(c.question ?? 'Question'),
+          awardedMarks: Number(c.awardedMarks) || 0,
+          maxMarks: Math.max(1, Number(c.maxMarks) || 1),
+          schemePoints: Array.isArray(c.schemePoints)
+            ? c.schemePoints.map((s) => String(s))
+            : [],
+          examinerNote: String(c.examinerNote ?? ''),
+        }))
+      : [];
+    const score = summarizePageScore(criteria);
+    return {
+      pageNumber: p.pageNumber,
+      annotations,
+      criteria,
+      pageScoreAwarded: score.awarded,
+      pageScoreTotal: score.total,
+    };
+  });
 }
 
 export async function prepareEnglishSpeakingScript(params: {
@@ -365,13 +619,13 @@ export async function prepareEnglishSpeakingScript(params: {
     },
   });
 
-  const parsed = JSON.parse((structuredResponse.text ?? '{}').trim()) as {
+  const parsed = safeParseGeminiJson<{
     topicTitle?: string;
     part1Warmup?: string[];
     part2CueCard?: string;
     part2Bullets?: string[];
     part3Discussion?: string[];
-  };
+  }>(structuredResponse.text, 'formatting speaking script');
 
   const part1Warmup = (Array.isArray(parsed.part1Warmup) ? parsed.part1Warmup : [])
     .map((q) => String(q).trim())
@@ -525,9 +779,10 @@ export async function evaluateEnglishSpeakingExam(params: {
     },
   });
 
-  const parsed = JSON.parse(
-    (response.text ?? '{}').trim()
-  ) as Partial<SpeakingEvaluationResult>;
+  const parsed = safeParseGeminiJson<Partial<SpeakingEvaluationResult>>(
+    response.text,
+    'evaluating speaking exam'
+  );
 
   return sanitizeSpeakingEvaluation(parsed, params.script.rubricCriteria);
 }

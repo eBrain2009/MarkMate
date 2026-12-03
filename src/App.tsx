@@ -28,6 +28,7 @@ import type {
   PublicProfile,
   SubscriptionState,
 } from './types';
+import { parseApiJsonResponse } from './utils/apiResponse';
 import { FREE_PREVIEW_LIMIT } from './utils/quota';
 
 function createDefaultGuestSubscription(): SubscriptionState {
@@ -108,8 +109,12 @@ export default function App() {
 
   // Fetch Dodo Payments server configuration status
   useEffect(() => {
-    fetch('/api/payments/dodo/status')
-      .then((res) => (res.ok ? res.json() : null))
+    fetch('/api/payments/dodo/status', { credentials: 'same-origin' })
+      .then((res) =>
+        res.ok
+          ? parseApiJsonResponse<DodoStatus>(res, 'Unable to load payment status')
+          : null
+      )
       .then((data: DodoStatus | null) => {
         if (data) setDodoStatus(data);
       })
@@ -183,19 +188,20 @@ export default function App() {
           const idToken = await user.getIdToken();
           const res = await fetch('/api/payments/dodo/confirm', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${idToken}`,
             },
             body: JSON.stringify({ sessionId }),
           });
-          const payload = (await res.json()) as {
+          const payload = await parseApiJsonResponse<{
             verified?: boolean;
             sessionId?: string;
             error?: string;
-          };
+          }>(res, 'Payment confirmation pending webhook verification');
 
-          if (res.ok && payload.verified) {
+          if (payload.verified) {
             await activateProPlanInFirestore(
               user.uid,
               subscription.checksUsed,

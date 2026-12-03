@@ -3,6 +3,7 @@ import { CreditCard, Loader2, LogIn } from 'lucide-react';
 import { useState } from 'react';
 import { switchToStarterInFirestore } from '../services/firestoreService';
 import type { SubscriptionState } from '../types';
+import { parseApiJsonResponse } from '../utils/apiResponse';
 import {
   FREE_PREVIEW_LIMIT,
   PRO_PLAN_MONTHLY_LIMIT,
@@ -59,17 +60,18 @@ export function SubscriptionView({
       const idToken = await user.getIdToken();
       const res = await fetch('/api/payments/dodo/checkout', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
       });
-      const payload = (await res.json()) as {
+      const payload = await parseApiJsonResponse<{
         checkoutUrl?: string;
         sessionId?: string;
         error?: string;
-      };
-      if (!res.ok || !payload.checkoutUrl) {
+      }>(res, 'Could not initialize Dodo Payments checkout');
+      if (!payload.checkoutUrl) {
         throw new Error(
           payload.error ?? 'Could not initialize Dodo Payments checkout.'
         );

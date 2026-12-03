@@ -1,8 +1,11 @@
 import type { User } from 'firebase/auth';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   ExternalLink,
+  FileDown,
   Globe,
   Heart,
   Loader2,
@@ -18,6 +21,7 @@ import {
   addPaperComment,
   deletePaperComment,
   saveExaminerCheckToFirestore,
+  saveFullPaperExaminerCheckToFirestore,
   subscribePaperComments,
   subscribePaperLikes,
 } from '../services/firestoreService';
@@ -32,7 +36,19 @@ import type {
   SubscriptionState,
 } from '../types';
 import { renderExaminerAnnotatedImage } from '../utils/examinerCanvas';
-import { rasterizeImageToPngDataUrl } from '../utils/pdfExtractor';
+import {
+  ApiGatewayHtmlError,
+  parseApiJsonResponse,
+} from '../utils/apiResponse';
+import {
+  buildAnnotatedPdfBytes,
+  computePaperTotals,
+  triggerPdfDownload,
+} from '../utils/pdfExport';
+import {
+  rasterizeImageToAiJpegDataUrl,
+  rasterizeImageToPngDataUrl,
+} from '../utils/pdfExtractor';
 import { formatRelativeDate, getProfileInitials } from '../utils/profiles';
 import { canRunPaperCheck, getRemainingChecks } from '../utils/quota';
 
@@ -72,6 +88,12 @@ export function StudioView({
   const [zoomPct, setZoomPct] = useState<number>(100);
   const [focusNote, setFocusNote] = useState('');
   const [checking, setChecking] = useState(false);
+  const [checkProgress, setCheckProgress] = useState<{
+    stage: string;
+    current: number;
+    total: number;
+  } | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [renderingComposite, setRenderingComposite] = useState(false);
 
@@ -94,9 +116,12 @@ export function StudioView({
   });
   const latestCommentCountRef = useRef<number>(paper?.commentCount ?? 0);
 
+  const sortedPages = paper
+    ? [...paper.pages].sort((a, b) => a.pageNumber - b.pageNumber)
+    : [];
   const currentPage =
-    paper?.pages.find((p) => p.pageNumber === selectedPageNum) ??
-    paper?.pages[0];
+    sortedPages.find((p) => p.pageNumber === selectedPageNum) ??
+    sortedPages[0];
 
   useEffect(() => {
     setSelectedPageNum(1);
@@ -217,6 +242,305 @@ export function StudioView({
   const remainingChecks = getRemainingChecks(subscription);
   const quotaStatus = canRunPaperCheck(subscription);
   const hasAnnotations = currentPage.annotations.length > 0;
+  const paperTotals = computePaperTotals(paper);
+  const currentPageIndex = Math.max(
+    0,
+    sortedPages.findIndex((p) => p.pageNumber === currentPage.pageNumber)
+  );
+  const canPrevPage = currentPageIndex > 0;
+  const canNextPage = currentPageIndex < sortedPages.length - 1;
+
+  async function handleRunFullPaperCheck() {
+    if (!paper || sortedPages.length === 0) return;
+    setErrorMsg(null);
+
+    if (!user || !user.emailVerified) {
+      onRequireAuth();
+      return;
+    }
+
+    if (!quotaStatus.allowed) {
+      setErrorMsg(quotaStatus.reason ?? 'Monthly check quota reached.');
+      return;
+    }
+
+    setChecking(true);
+    setCheckProgress({
+      stage: 'Searching official marking scheme...',
+      current: 0,
+      total: sortedPages.length,
+    });
+
+    try {
+      const idToken = await user.getIdToken();
+      const paperMeta = {
+        id: paper.id,
+        title: paper.title,
+        board: paper.board,
+        subject: paper.subject,
+        paperCode: paper.paperCode,
+        session: paper.session,
+        level: paper.level,
+        totalMarks: paper.totalMarks,
+        isCommunityShared: paper.isCommunityShared,
+      };
+
+      const sampleImages = await Promise.all(
+        sortedPages
+          .slice(0, 2)
+          .map((p) => rasterizeImageToAiJpegDataUrl(p.originalImageUrl, 860))
+      );
+
+      const schemeRes = await fetch('/api/examiner/mark-scheme', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          paper: paperMeta,
+          sampleImages,
+          focusNote: focusNote.trim() || undefined,
+        }),
+      });
+
+      const schemePayload = await parseApiJsonResponse<{
+        markSchemeSummary?: string;
+        markSchemeSources?: MarkingSchemeSource[];
+        error?: string;
+      }>(schemeRes, 'Failed to retrieve live marking scheme');
+
+      if (!schemePayload.markSchemeSummary) {
+        throw new Error(
+          schemePayload.error ?? 'Failed to retrieve live marking scheme.'
+        );
+      }
+
+      const markSchemeSummary = schemePayload.markSchemeSummary;
+      const markSchemeSources = schemePayload.markSchemeSources ?? [];
+
+      const checkedPages: Array<{
+        pageNumber: number;
+        annotatedImageUrl: string;
+        annotations: ExaminerAnnotation[];
+        criteria: MarkingCriterion[];
+        pageScoreAwarded: number;
+        pageScoreTotal: number;
+      }> = [];
+
+      const runBatchApiCall = async (
+        pagesSubset: typeof sortedPages
+      ): Promise<
+        Array<{
+          pageNumber: number;
+          annotations: ExaminerAnnotation[];
+          criteria: MarkingCriterion[];
+          pageScoreAwarded: number;
+          pageScoreTotal: number;
+        }>
+      > => {
+        const batchPagesPayload = await Promise.all(
+          pagesSubset.map(async (p) => ({
+            pageNumber: p.pageNumber,
+            rasterImageDataUrl: await rasterizeImageToAiJpegDataUrl(
+              p.originalImageUrl,
+              900
+            ),
+          }))
+        );
+
+        const batchRes = await fetch('/api/examiner/check-batch', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            paper: paperMeta,
+            markSchemeSummary,
+            pages: batchPagesPayload,
+            focusNote: focusNote.trim() || undefined,
+          }),
+        });
+
+        const batchJson = await parseApiJsonResponse<{
+          pageResults?: Array<{
+            pageNumber: number;
+            annotations: ExaminerAnnotation[];
+            criteria: MarkingCriterion[];
+            pageScoreAwarded: number;
+            pageScoreTotal: number;
+          }>;
+          error?: string;
+        }>(batchRes, 'Failed while checking pages');
+
+        if (!Array.isArray(batchJson.pageResults)) {
+          throw new Error(
+            batchJson.error ?? 'Missing examiner results for page batch.'
+          );
+        }
+        return batchJson.pageResults;
+      };
+
+      const BATCH_SIZE = 2;
+      for (let start = 0; start < sortedPages.length; start += BATCH_SIZE) {
+        const slice = sortedPages.slice(start, start + BATCH_SIZE);
+        const rangeLabel =
+          slice.length === 1
+            ? `page ${slice[0].pageNumber}`
+            : `pages ${slice[0].pageNumber}–${slice[slice.length - 1].pageNumber}`;
+
+        setCheckProgress({
+          stage: `AI Examiner checking ${rangeLabel} of ${sortedPages.length}...`,
+          current: start,
+          total: sortedPages.length,
+        });
+
+        let pageResults: Array<{
+          pageNumber: number;
+          annotations: ExaminerAnnotation[];
+          criteria: MarkingCriterion[];
+          pageScoreAwarded: number;
+          pageScoreTotal: number;
+        }>;
+
+        try {
+          pageResults = await runBatchApiCall(slice);
+        } catch (batchErr) {
+          if (
+            slice.length > 1 &&
+            batchErr instanceof ApiGatewayHtmlError &&
+            (batchErr.status === 413 ||
+              batchErr.status === 502 ||
+              batchErr.status === 503 ||
+              batchErr.status === 504)
+          ) {
+            // Fall back to 1 page per request so proxy size/timeout limits cannot block multi-page PDFs
+            pageResults = [];
+            for (const singlePage of slice) {
+              setCheckProgress({
+                stage: `Retrying page ${singlePage.pageNumber} of ${sortedPages.length} individually...`,
+                current: start,
+                total: sortedPages.length,
+              });
+              const singleRes = await runBatchApiCall([singlePage]);
+              pageResults.push(...singleRes);
+            }
+          } else {
+            throw batchErr;
+          }
+        }
+
+        setCheckProgress({
+          stage: `Drawing examiner annotations on ${rangeLabel}...`,
+          current: Math.min(sortedPages.length, start + slice.length),
+          total: sortedPages.length,
+        });
+
+        for (const pageObj of slice) {
+          const result = pageResults.find(
+            (r) => r.pageNumber === pageObj.pageNumber
+          );
+          if (!result) continue;
+
+          const annotatedImageUrl = await renderExaminerAnnotatedImage({
+            originalImageUrl: pageObj.originalImageUrl,
+            annotations: result.annotations,
+            scoreAwarded: result.pageScoreAwarded,
+            scoreTotal: result.pageScoreTotal,
+            board: paper.board,
+            paperCode: paper.paperCode,
+          });
+
+          checkedPages.push({
+            pageNumber: pageObj.pageNumber,
+            annotatedImageUrl,
+            annotations: result.annotations,
+            criteria: result.criteria,
+            pageScoreAwarded: result.pageScoreAwarded,
+            pageScoreTotal: result.pageScoreTotal,
+          });
+        }
+      }
+
+      if (checkedPages.length === 0) {
+        throw new Error('No pages returned examiner annotations.');
+      }
+
+      setCheckProgress({
+        stage: `Saving all ${checkedPages.length} annotated pages to library...`,
+        current: sortedPages.length,
+        total: sortedPages.length,
+      });
+
+      const savedPaper = await saveFullPaperExaminerCheckToFirestore({
+        uid: user.uid,
+        displayName: user.displayName || user.email || 'MarkMate Member',
+        subscription,
+        paper,
+        checkedPages,
+        markSchemeSummary,
+        markSchemeSources,
+      });
+
+      onPaperUpdated(savedPaper);
+      setViewMode('annotated');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Full-PDF examiner check encountered an unexpected error.'
+      );
+    } finally {
+      setChecking(false);
+      setCheckProgress(null);
+    }
+  }
+
+  async function handleDownloadAnnotatedPdf() {
+    if (!paper || sortedPages.length === 0) return;
+    setErrorMsg(null);
+    setExportingPdf(true);
+
+    try {
+      const preparedPages = await Promise.all(
+        sortedPages.map(async (p) => {
+          if (p.annotatedImageUrl || p.annotations.length === 0) {
+            return p;
+          }
+          const annotatedImageUrl = await renderExaminerAnnotatedImage({
+            originalImageUrl: p.originalImageUrl,
+            annotations: p.annotations,
+            scoreAwarded: p.pageScoreAwarded,
+            scoreTotal: p.pageScoreTotal,
+            board: paper.board,
+            paperCode: paper.paperCode,
+          });
+          return { ...p, annotatedImageUrl };
+        })
+      );
+
+      const preparedPaper: PastPaper = { ...paper, pages: preparedPages };
+      const pdfBytes = await buildAnnotatedPdfBytes({
+        paper: preparedPaper,
+        rasterizeFallback: (url) => rasterizeImageToPngDataUrl(url, 1080),
+      });
+
+      const cleanCode =
+        paper.paperCode.replace(/[^a-zA-Z0-9_-]+/g, '-') || 'paper';
+      triggerPdfDownload(pdfBytes, `${cleanCode}-markmate-annotated.pdf`);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to export annotated PDF file.'
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  }
 
   async function handleRunExaminerCheck() {
     if (!paper || !currentPage) return;
@@ -234,13 +558,14 @@ export function StudioView({
 
     setChecking(true);
     try {
-      const [idToken, rasterPng] = await Promise.all([
+      const [idToken, rasterJpeg] = await Promise.all([
         user.getIdToken(),
-        rasterizeImageToPngDataUrl(currentPage.originalImageUrl, 1080),
+        rasterizeImageToAiJpegDataUrl(currentPage.originalImageUrl, 960),
       ]);
 
       const res = await fetch('/api/examiner/check', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
@@ -258,12 +583,12 @@ export function StudioView({
             isCommunityShared: paper.isCommunityShared,
           },
           pageNumber: currentPage.pageNumber,
-          rasterImageDataUrl: rasterPng,
+          rasterImageDataUrl: rasterJpeg,
           focusNote: focusNote.trim() || undefined,
         }),
       });
 
-      const payload = (await res.json()) as {
+      const payload = await parseApiJsonResponse<{
         annotations?: ExaminerAnnotation[];
         criteria?: MarkingCriterion[];
         pageScoreAwarded?: number;
@@ -271,10 +596,9 @@ export function StudioView({
         markSchemeSummary?: string;
         markSchemeSources?: MarkingSchemeSource[];
         error?: string;
-      };
+      }>(res, 'Failed to run examiner check and mark scheme search');
 
       if (
-        !res.ok ||
         !payload.annotations ||
         !payload.criteria ||
         typeof payload.pageScoreAwarded !== 'number' ||
@@ -410,29 +734,55 @@ export function StudioView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Page Selector */}
+          {/* Compact 1-to-60 Page Navigator */}
           <div
             role="group"
-            aria-label="Select paper page"
+            aria-label="Paper page navigation"
             className="flex items-center gap-1 rounded-lg bg-slate-100 p-1"
           >
-            {paper.pages.map((p) => {
-              const active = p.pageNumber === currentPage.pageNumber;
-              return (
-                <button
-                  key={p.pageNumber}
-                  type="button"
-                  onClick={() => setSelectedPageNum(p.pageNumber)}
-                  className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Page {p.pageNumber}
-                </button>
-              );
-            })}
+            <button
+              type="button"
+              disabled={!canPrevPage}
+              onClick={() =>
+                canPrevPage &&
+                setSelectedPageNum(sortedPages[currentPageIndex - 1].pageNumber)
+              }
+              aria-label="Previous page"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-40 disabled:hover:bg-transparent transition-colors"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <select
+              aria-label="Select paper page"
+              value={currentPage.pageNumber}
+              onChange={(e) => setSelectedPageNum(Number(e.target.value))}
+              className="h-7 rounded-md bg-white px-2.5 text-xs font-mono tabular-nums font-semibold text-slate-900 shadow-xs focus:outline-none"
+            >
+              {sortedPages.map((p) => {
+                const isChecked =
+                  p.annotations.length > 0 || p.criteria.length > 0;
+                return (
+                  <option key={p.pageNumber} value={p.pageNumber}>
+                    Page {p.pageNumber} of {sortedPages.length}
+                    {isChecked ? ' · Checked' : ''}
+                  </option>
+                );
+              })}
+            </select>
+
+            <button
+              type="button"
+              disabled={!canNextPage}
+              onClick={() =>
+                canNextPage &&
+                setSelectedPageNum(sortedPages[currentPageIndex + 1].pageNumber)
+              }
+              aria-label="Next page"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-40 disabled:hover:bg-transparent transition-colors"
+            >
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
 
           {/* View Mode Segmented Control */}
@@ -533,14 +883,34 @@ export function StudioView({
                 <span className="font-mono tabular-nums">{comments.length}</span>
               </button>
 
+              <button
+                type="button"
+                disabled={exportingPdf || checking}
+                onClick={() => void handleDownloadAnnotatedPdf()}
+                data-testid="download-annotated-pdf-btn"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {exportingPdf ? (
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {exportingPdf ? 'Building .PDF...' : 'Download Annotated .PDF'}
+                </span>
+              </button>
+
               {hasAnnotations && (
                 <a
                   href={annotatedSrc}
                   download={`${paper.paperCode.replace(/\//g, '-')}-page-${currentPage.pageNumber}-annotated.png`}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-800 hover:underline whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-800 hover:underline whitespace-nowrap shrink-0"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Download Annotated Image</span>
+                  <span>Page PNG</span>
                 </a>
               )}
             </div>
@@ -558,12 +928,34 @@ export function StudioView({
                 />
                 <p className="mt-4 font-display text-base font-semibold text-slate-900">
                   {checking
-                    ? 'Searching live marking scheme & generating examiner annotations...'
+                    ? checkProgress?.stage ??
+                      'Searching live marking scheme & generating examiner annotations...'
                     : 'Compositing examiner ink markings...'}
                 </p>
-                <p className="mt-1.5 max-w-md text-xs text-slate-500">
+                {checking && checkProgress && checkProgress.total > 0 && (
+                  <div className="mt-3 w-full max-w-xs space-y-1.5">
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-blue-800 transition-all duration-300"
+                        style={{
+                          width: `${Math.max(
+                            8,
+                            Math.round(
+                              (checkProgress.current / checkProgress.total) * 100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="text-[11px] font-mono tabular-nums text-slate-500">
+                      {checkProgress.current} / {checkProgress.total} pages
+                      processed
+                    </p>
+                  </div>
+                )}
+                <p className="mt-2 max-w-md text-xs text-slate-500">
                   Checking {paper.board} {paper.paperCode} ({paper.session})
-                  via Google Search grounding and marking step-by-step.
+                  via Google Search grounding and marking every page.
                 </p>
               </div>
             ) : viewMode === 'split' ? (
@@ -623,23 +1015,40 @@ export function StudioView({
                   AI Examiner Check &amp; Mark Scheme Search
                 </h2>
                 <p className="mt-1 text-xs text-slate-600">
-                  Searches official {paper.board} marking schemes on the web and
-                  draws examiner ticks, circles, and mark codes onto the page
-                  image.
+                  Checks all {sortedPages.length}{' '}
+                  {sortedPages.length === 1 ? 'page' : 'pages'} against official{' '}
+                  {paper.board} marking schemes, draws red-ink examiner
+                  annotations onto every page, and exports back as{' '}
+                  <span className="font-mono">.pdf</span>.
                 </p>
               </div>
-              {typeof currentPage.pageScoreAwarded === 'number' &&
-                typeof currentPage.pageScoreTotal === 'number' && (
-                  <div className="text-right shrink-0">
-                    <div className="text-[11px] font-medium text-slate-500">
-                      Page Score
+
+              {(paperTotals.checkedPages > 0 ||
+                typeof currentPage.pageScoreTotal === 'number') && (
+                <div className="text-right shrink-0 space-y-1">
+                  {paperTotals.checkedPages > 0 && paperTotals.total > 0 && (
+                    <div>
+                      <div className="text-[11px] font-medium text-slate-500">
+                        Total PDF Score ({paperTotals.checkedPages}/
+                        {paperTotals.totalPages}p)
+                      </div>
+                      <div className="font-mono text-lg font-bold tabular-nums text-red-700">
+                        {paperTotals.awarded} / {paperTotals.total}
+                      </div>
                     </div>
-                    <div className="font-mono text-lg font-bold tabular-nums text-red-700">
-                      {currentPage.pageScoreAwarded} /{' '}
-                      {currentPage.pageScoreTotal}
-                    </div>
-                  </div>
-                )}
+                  )}
+                  {typeof currentPage.pageScoreAwarded === 'number' &&
+                    typeof currentPage.pageScoreTotal === 'number' && (
+                      <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                        Page {currentPage.pageNumber}:{' '}
+                        <span className="font-semibold text-slate-900">
+                          {currentPage.pageScoreAwarded}/
+                          {currentPage.pageScoreTotal}
+                        </span>
+                      </div>
+                    )}
+                </div>
+              )}
             </div>
 
             <div>
@@ -677,44 +1086,75 @@ export function StudioView({
               </div>
             )}
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between pt-1">
-              <span className="text-xs font-mono tabular-nums text-slate-600">
-                {user
-                  ? `${remainingChecks} of ${subscription.checksLimit} monthly checks left`
-                  : 'Sign in required to save AI checks'}
-              </span>
+            <div className="space-y-2.5 pt-1">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <span className="text-xs font-mono tabular-nums text-slate-600">
+                  {user
+                    ? `${remainingChecks} of ${subscription.checksLimit} monthly checks left`
+                    : 'Sign in required to save AI checks'}
+                </span>
 
-              {user && user.emailVerified ? (
-                <button
-                  type="button"
-                  disabled={checking || !quotaStatus.allowed}
-                  onClick={handleRunExaminerCheck}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-800 rounded-lg hover:bg-blue-900 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  {checking ? (
-                    <>
-                      <Loader2
-                        className="h-4 w-4 animate-spin"
-                        aria-hidden="true"
-                      />
-                      <span>Checking Paper...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-4 w-4" aria-hidden="true" />
-                      <span>Run AI Examiner Check (1 credit)</span>
-                    </>
+                {user && user.emailVerified ? (
+                  <button
+                    type="button"
+                    disabled={checking || !quotaStatus.allowed}
+                    onClick={() => void handleRunFullPaperCheck()}
+                    data-testid="check-entire-pdf-btn"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-800 rounded-lg hover:bg-blue-900 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    {checking ? (
+                      <>
+                        <Loader2
+                          className="h-4 w-4 animate-spin"
+                          aria-hidden="true"
+                        />
+                        <span>Checking Entire PDF...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        <span>
+                          Check Entire PDF ({sortedPages.length}{' '}
+                          {sortedPages.length === 1 ? 'page' : 'pages'} · 1 credit)
+                        </span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onRequireAuth}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <LogIn className="h-4 w-4" aria-hidden="true" />
+                    <span>Sign in to Run AI Check</span>
+                  </button>
+                )}
+              </div>
+
+              {user && user.emailVerified && sortedPages.length > 1 && (
+                <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
+                  <button
+                    type="button"
+                    disabled={checking || !quotaStatus.allowed}
+                    onClick={() => void handleRunExaminerCheck()}
+                    className="font-medium text-slate-600 hover:text-blue-800 hover:underline disabled:opacity-50"
+                  >
+                    Or check Page {currentPage.pageNumber} only (1 credit)
+                  </button>
+
+                  {paperTotals.checkedPages > 0 && (
+                    <button
+                      type="button"
+                      disabled={exportingPdf || checking}
+                      onClick={() => void handleDownloadAnnotatedPdf()}
+                      className="inline-flex items-center gap-1 font-semibold text-slate-900 hover:text-blue-800 disabled:opacity-50"
+                    >
+                      <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Export Annotated .PDF</span>
+                    </button>
                   )}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onRequireAuth}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <LogIn className="h-4 w-4" aria-hidden="true" />
-                  <span>Sign in to Run AI Check</span>
-                </button>
+                </div>
               )}
             </div>
           </div>
@@ -734,9 +1174,8 @@ export function StudioView({
               </p>
             ) : (
               <p className="text-xs text-slate-500">
-                Run an AI Examiner Check on this page to retrieve the live
-                marking scheme criteria and official examiner reports from the
-                web.
+                Click Check Entire PDF above to retrieve live official marking
+                scheme criteria and examiner annotations across every page.
               </p>
             )}
 
@@ -775,9 +1214,9 @@ export function StudioView({
 
             {currentPage.criteria.length === 0 ? (
               <p className="text-xs text-slate-500">
-                No examiner marks recorded for Page {currentPage.pageNumber}{' '}
-                yet. Click Run AI Examiner Check above to generate annotated
-                feedback.
+                {currentPage.annotations.length > 0
+                  ? `Page ${currentPage.pageNumber} has examiner guidance notes (${currentPage.annotations.length}) and no graded questions.`
+                  : `No examiner marks recorded for Page ${currentPage.pageNumber} yet. Click Check Entire PDF above to annotate all pages and export as .pdf.`}
               </p>
             ) : (
               <div className="divide-y divide-slate-100">

@@ -418,7 +418,7 @@ export async function createFirestorePaper(
   );
   const paperRef = doc(db, 'papers', paperId);
 
-  const boundedPages = input.pages.slice(0, 24);
+  const boundedPages = input.pages.slice(0, 60);
   const cleanPaper = {
     id: paperId,
     ownerId: uid,
@@ -438,24 +438,27 @@ export async function createFirestorePaper(
   };
 
   try {
-    const batch = writeBatch(db);
-    batch.set(paperRef, cleanPaper);
+    await setDoc(paperRef, cleanPaper);
 
-    boundedPages.forEach((p, index) => {
-      const pageNum = index + 1;
-      const pageRef = doc(db, 'papers', paperId, 'pages', String(pageNum));
-      batch.set(pageRef, {
-        pageNumber: pageNum,
-        paperId,
-        ownerId: uid,
-        isCommunityShared: Boolean(input.isCommunityShared),
-        originalImageUrl: p.originalImageUrl.slice(0, 850000),
-        annotations: [],
-        criteria: [],
+    const CHUNK_SIZE = 8;
+    for (let start = 0; start < boundedPages.length; start += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      const slice = boundedPages.slice(start, start + CHUNK_SIZE);
+      slice.forEach((p, offset) => {
+        const pageNum = start + offset + 1;
+        const pageRef = doc(db, 'papers', paperId, 'pages', String(pageNum));
+        batch.set(pageRef, {
+          pageNumber: pageNum,
+          paperId,
+          ownerId: uid,
+          isCommunityShared: Boolean(input.isCommunityShared),
+          originalImageUrl: p.originalImageUrl.slice(0, 850000),
+          annotations: [],
+          criteria: [],
+        });
       });
-    });
-
-    await batch.commit();
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `papers/${paperId}`);
   }
@@ -489,16 +492,21 @@ export async function toggleFirestorePaperShare(
 ): Promise<void> {
   const path = `papers/${paper.id}`;
   try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'papers', paper.id), {
-      isCommunityShared: nextShared,
-      updatedAt: serverTimestamp(),
-    });
+    const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [
+      {
+        ref: doc(db, 'papers', paper.id),
+        data: {
+          isCommunityShared: nextShared,
+          updatedAt: serverTimestamp(),
+        },
+      },
+    ];
+
     for (const page of paper.pages) {
-      batch.update(
-        doc(db, 'papers', paper.id, 'pages', String(page.pageNumber)),
-        { isCommunityShared: nextShared }
-      );
+      ops.push({
+        ref: doc(db, 'papers', paper.id, 'pages', String(page.pageNumber)),
+        data: { isCommunityShared: nextShared },
+      });
     }
 
     if (paper.ownerId) {
@@ -517,14 +525,21 @@ export async function toggleFirestorePaperShare(
         ),
       ]);
       likesSnap.forEach((likeDoc) => {
-        batch.update(likeDoc.ref, { isCommunityShared: nextShared });
+        ops.push({ ref: likeDoc.ref, data: { isCommunityShared: nextShared } });
       });
       commentsSnap.forEach((commentDoc) => {
-        batch.update(commentDoc.ref, { isCommunityShared: nextShared });
+        ops.push({ ref: commentDoc.ref, data: { isCommunityShared: nextShared } });
       });
     }
 
-    await batch.commit();
+    const OP_CHUNK = 250;
+    for (let i = 0; i < ops.length; i += OP_CHUNK) {
+      const batch = writeBatch(db);
+      for (const op of ops.slice(i, i + OP_CHUNK)) {
+        batch.update(op.ref, op.data);
+      }
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -562,32 +577,20 @@ export async function saveExaminerCheckToFirestore(params: {
   let targetPaperId = paper.id;
 
   try {
-    const batch = writeBatch(db);
+    const metaBatch = writeBatch(db);
 
     if (isOwnedPaper) {
-      batch.update(doc(db, 'papers', paper.id), {
+      metaBatch.update(doc(db, 'papers', paper.id), {
         checkCount: paper.checkCount + 1,
         markSchemeSummary: params.markSchemeSummary.slice(0, 4000),
         markSchemeSources: params.markSchemeSources.slice(0, 10),
         updatedAt: serverTimestamp(),
       });
-      batch.update(
-        doc(db, 'papers', paper.id, 'pages', String(pageNumber)),
-        {
-          annotations: params.annotations.slice(0, 30),
-          criteria: params.criteria.slice(0, 20),
-          pageScoreAwarded: safeAwarded,
-          pageScoreTotal: safeTotal,
-          lastCheckedAt: checkedAt.slice(0, 40),
-          annotatedImageUrl: params.annotatedImageUrl.slice(0, 850000),
-        }
-      );
     } else {
-      // Save an owned copy in Firestore when checking a community/seed paper
       targetPaperId = sanitizeId(
         `paper-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       );
-      batch.set(doc(db, 'papers', targetPaperId), {
+      metaBatch.set(doc(db, 'papers', targetPaperId), {
         id: targetPaperId,
         ownerId: uid,
         sharedBy: (params.displayName || 'MarkMate Member').slice(0, 60),
@@ -599,49 +602,22 @@ export async function saveExaminerCheckToFirestore(params: {
         level: paper.level.slice(0, 30),
         isCommunityShared: false,
         totalMarks: Math.max(1, Math.min(300, Math.round(paper.totalMarks))),
-        pageCount: Math.max(1, Math.min(24, paper.pages.length)),
+        pageCount: Math.max(1, Math.min(60, paper.pages.length)),
         checkCount: 0,
         markSchemeSummary: params.markSchemeSummary.slice(0, 4000),
         markSchemeSources: params.markSchemeSources.slice(0, 10),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-
-      for (const p of paper.pages) {
-        const isChecked = p.pageNumber === pageNumber;
-        batch.set(
-          doc(db, 'papers', targetPaperId, 'pages', String(p.pageNumber)),
-          {
-            pageNumber: p.pageNumber,
-            paperId: targetPaperId,
-            ownerId: uid,
-            isCommunityShared: false,
-            originalImageUrl: p.originalImageUrl.slice(0, 850000),
-            ...(isChecked
-              ? {
-                  annotatedImageUrl: params.annotatedImageUrl.slice(0, 850000),
-                  annotations: params.annotations.slice(0, 30),
-                  criteria: params.criteria.slice(0, 20),
-                  pageScoreAwarded: safeAwarded,
-                  pageScoreTotal: safeTotal,
-                  lastCheckedAt: checkedAt.slice(0, 40),
-                }
-              : {
-                  annotations: p.annotations.slice(0, 30),
-                  criteria: p.criteria.slice(0, 20),
-                }),
-          }
-        );
-      }
     }
 
-    batch.update(doc(db, 'users', uid), {
+    metaBatch.update(doc(db, 'users', uid), {
       checksUsed: nextUsed,
       status: nextStatus,
       updatedAt: serverTimestamp(),
     });
 
-    batch.set(doc(db, 'users', uid, 'ledger', entryId), {
+    metaBatch.set(doc(db, 'users', uid, 'ledger', entryId), {
       id: entryId,
       userId: uid,
       paperId: targetPaperId,
@@ -655,7 +631,55 @@ export async function saveExaminerCheckToFirestore(params: {
       sourcesCount: Math.min(50, params.markSchemeSources.length),
     });
 
-    await batch.commit();
+    await metaBatch.commit();
+
+    if (isOwnedPaper) {
+      await updateDoc(
+        doc(db, 'papers', paper.id, 'pages', String(pageNumber)),
+        {
+          annotations: params.annotations.slice(0, 30),
+          criteria: params.criteria.slice(0, 20),
+          pageScoreAwarded: safeAwarded,
+          pageScoreTotal: safeTotal,
+          lastCheckedAt: checkedAt.slice(0, 40),
+          annotatedImageUrl: params.annotatedImageUrl.slice(0, 850000),
+        }
+      );
+    } else {
+      const CHUNK_SIZE = 8;
+      const boundedPages = paper.pages.slice(0, 60);
+      for (let start = 0; start < boundedPages.length; start += CHUNK_SIZE) {
+        const pageBatch = writeBatch(db);
+        const slice = boundedPages.slice(start, start + CHUNK_SIZE);
+        for (const p of slice) {
+          const isChecked = p.pageNumber === pageNumber;
+          pageBatch.set(
+            doc(db, 'papers', targetPaperId, 'pages', String(p.pageNumber)),
+            {
+              pageNumber: p.pageNumber,
+              paperId: targetPaperId,
+              ownerId: uid,
+              isCommunityShared: false,
+              originalImageUrl: p.originalImageUrl.slice(0, 850000),
+              ...(isChecked
+                ? {
+                    annotatedImageUrl: params.annotatedImageUrl.slice(0, 850000),
+                    annotations: params.annotations.slice(0, 30),
+                    criteria: params.criteria.slice(0, 20),
+                    pageScoreAwarded: safeAwarded,
+                    pageScoreTotal: safeTotal,
+                    lastCheckedAt: checkedAt.slice(0, 40),
+                  }
+                : {
+                    annotations: p.annotations.slice(0, 30),
+                    criteria: p.criteria.slice(0, 20),
+                  }),
+            }
+          );
+        }
+        await pageBatch.commit();
+      }
+    }
   } catch (error) {
     handleFirestoreError(
       error,
@@ -686,6 +710,200 @@ export async function saveExaminerCheckToFirestore(params: {
           }
         : p
     ),
+  };
+}
+
+export async function saveFullPaperExaminerCheckToFirestore(params: {
+  uid: string;
+  displayName: string;
+  subscription: SubscriptionState;
+  paper: PastPaper;
+  checkedPages: Array<{
+    pageNumber: number;
+    annotatedImageUrl: string;
+    annotations: ExaminerAnnotation[];
+    criteria: MarkingCriterion[];
+    pageScoreAwarded: number;
+    pageScoreTotal: number;
+  }>;
+  markSchemeSummary: string;
+  markSchemeSources: MarkingSchemeSource[];
+}): Promise<PastPaper> {
+  const { uid, subscription, paper } = params;
+  const checkedAt = new Date().toISOString();
+  const entryId = sanitizeId(
+    `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+  );
+  const nextUsed = subscription.checksUsed + 1;
+  const nextStatus =
+    nextUsed >= subscription.checksLimit ? 'limit_reached' : 'active';
+
+  const resultMap = new Map(
+    params.checkedPages.map((p) => {
+      const safeTotal = Math.max(0, Math.round(p.pageScoreTotal));
+      const safeAwarded = Math.min(
+        safeTotal,
+        Math.max(0, Math.round(p.pageScoreAwarded))
+      );
+      return [
+        p.pageNumber,
+        {
+          ...p,
+          pageScoreAwarded: safeAwarded,
+          pageScoreTotal: safeTotal,
+        },
+      ] as const;
+    })
+  );
+
+  let paperAwarded = 0;
+  let paperTotal = 0;
+  for (const res of resultMap.values()) {
+    paperAwarded += res.pageScoreAwarded;
+    paperTotal += res.pageScoreTotal;
+  }
+
+  const isOwnedPaper = paper.ownerId === uid;
+  let targetPaperId = paper.id;
+  const boundedPages = paper.pages.slice(0, 60);
+
+  try {
+    const metaBatch = writeBatch(db);
+
+    if (isOwnedPaper) {
+      metaBatch.update(doc(db, 'papers', paper.id), {
+        checkCount: paper.checkCount + 1,
+        markSchemeSummary: params.markSchemeSummary.slice(0, 4000),
+        markSchemeSources: params.markSchemeSources.slice(0, 10),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      targetPaperId = sanitizeId(
+        `paper-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      );
+      metaBatch.set(doc(db, 'papers', targetPaperId), {
+        id: targetPaperId,
+        ownerId: uid,
+        sharedBy: (params.displayName || 'MarkMate Member').slice(0, 60),
+        title: `${paper.title} (Annotated)`.slice(0, 120),
+        board: paper.board,
+        subject: paper.subject.slice(0, 60),
+        paperCode: paper.paperCode.slice(0, 24),
+        session: paper.session.slice(0, 40),
+        level: paper.level.slice(0, 30),
+        isCommunityShared: false,
+        totalMarks: Math.max(1, Math.min(300, Math.round(paper.totalMarks))),
+        pageCount: Math.max(1, Math.min(60, boundedPages.length)),
+        checkCount: 0,
+        markSchemeSummary: params.markSchemeSummary.slice(0, 4000),
+        markSchemeSources: params.markSchemeSources.slice(0, 10),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    metaBatch.update(doc(db, 'users', uid), {
+      checksUsed: nextUsed,
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+
+    metaBatch.set(doc(db, 'users', uid, 'ledger', entryId), {
+      id: entryId,
+      userId: uid,
+      paperId: targetPaperId,
+      paperTitle: paper.title.slice(0, 140),
+      board: paper.board,
+      paperCode: paper.paperCode.slice(0, 24),
+      pageNumber: Math.max(1, Math.min(60, boundedPages.length)),
+      checkedAt: checkedAt.slice(0, 40),
+      scoreAwarded: paperAwarded,
+      scoreTotal: paperTotal,
+      sourcesCount: Math.min(50, params.markSchemeSources.length),
+    });
+
+    await metaBatch.commit();
+
+    const CHUNK_SIZE = 8;
+    for (let start = 0; start < boundedPages.length; start += CHUNK_SIZE) {
+      const pageBatch = writeBatch(db);
+      const slice = boundedPages.slice(start, start + CHUNK_SIZE);
+      for (const p of slice) {
+        const checked = resultMap.get(p.pageNumber);
+        const pageRef = doc(
+          db,
+          'papers',
+          targetPaperId,
+          'pages',
+          String(p.pageNumber)
+        );
+
+        if (isOwnedPaper) {
+          if (!checked) continue;
+          pageBatch.update(pageRef, {
+            annotations: checked.annotations.slice(0, 30),
+            criteria: checked.criteria.slice(0, 20),
+            pageScoreAwarded: checked.pageScoreAwarded,
+            pageScoreTotal: checked.pageScoreTotal,
+            lastCheckedAt: checkedAt.slice(0, 40),
+            annotatedImageUrl: checked.annotatedImageUrl.slice(0, 850000),
+          });
+        } else {
+          pageBatch.set(pageRef, {
+            pageNumber: p.pageNumber,
+            paperId: targetPaperId,
+            ownerId: uid,
+            isCommunityShared: false,
+            originalImageUrl: p.originalImageUrl.slice(0, 850000),
+            ...(checked
+              ? {
+                  annotatedImageUrl: checked.annotatedImageUrl.slice(0, 850000),
+                  annotations: checked.annotations.slice(0, 30),
+                  criteria: checked.criteria.slice(0, 20),
+                  pageScoreAwarded: checked.pageScoreAwarded,
+                  pageScoreTotal: checked.pageScoreTotal,
+                  lastCheckedAt: checkedAt.slice(0, 40),
+                }
+              : {
+                  annotations: p.annotations.slice(0, 30),
+                  criteria: p.criteria.slice(0, 20),
+                }),
+          });
+        }
+      }
+      await pageBatch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `users/${uid}/ledger/${entryId}`
+    );
+  }
+
+  return {
+    ...paper,
+    id: targetPaperId,
+    ownerId: uid,
+    title: isOwnedPaper ? paper.title : `${paper.title} (Annotated)`.slice(0, 120),
+    isCommunityShared: isOwnedPaper ? paper.isCommunityShared : false,
+    checkCount: isOwnedPaper ? paper.checkCount + 1 : 1,
+    markSchemeSummary: params.markSchemeSummary,
+    markSchemeSources: params.markSchemeSources,
+    pages: boundedPages.map((p) => {
+      const checked = resultMap.get(p.pageNumber);
+      return checked
+        ? {
+            ...p,
+            annotatedImageUrl: checked.annotatedImageUrl,
+            annotations: checked.annotations,
+            criteria: checked.criteria,
+            pageScoreAwarded: checked.pageScoreAwarded,
+            pageScoreTotal: checked.pageScoreTotal,
+            lastCheckedAt: checkedAt,
+          }
+        : p;
+    }),
   };
 }
 

@@ -22,10 +22,12 @@ import {
   handleDodoWebhookRaw,
 } from './src/server/dodoService.ts';
 import {
+  annotatePaperPageBatch,
   createGeminiClient,
   evaluateEnglishSpeakingExam,
   prepareEnglishSpeakingScript,
   runExaminerCheckWithWebSearch,
+  searchPaperMarkScheme,
 } from './src/server/geminiService.ts';
 import { loadStore, saveStore } from './src/server/store.ts';
 import { EXAM_BOARDS, normalizePaperCode } from './src/utils/papers.ts';
@@ -234,6 +236,163 @@ async function startServer() {
     }
   });
 
+  // Step 1 of Full-PDF Examiner Check: Grounded web mark scheme search
+  app.post('/api/examiner/mark-scheme', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({
+        error: 'Sign in with a verified Firebase account to search marking schemes.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      paper?: Partial<PastPaper>;
+      sampleImages?: unknown;
+      focusNote?: unknown;
+    };
+
+    if (!body.paper) {
+      res.status(400).json({ error: 'Paper metadata is required.' });
+      return;
+    }
+
+    const paperStub: PastPaper = {
+      id: String(body.paper.id || 'paper'),
+      title: String(body.paper.title || 'Past Paper'),
+      board: VALID_BOARD_SET.has(String(body.paper.board))
+        ? (body.paper.board as ExamBoard)
+        : 'Cambridge CAIE',
+      subject: String(body.paper.subject || 'Mathematics'),
+      paperCode: String(body.paper.paperCode || '9709'),
+      session: String(body.paper.session || '2024'),
+      level: String(body.paper.level || 'A-Level'),
+      sharedBy: verifiedUser.displayName || verifiedUser.email,
+      isCommunityShared: Boolean(body.paper.isCommunityShared),
+      createdAt: new Date().toISOString(),
+      totalMarks: Number(body.paper.totalMarks) || 75,
+      pages: [],
+      checkCount: 0,
+    };
+
+    const sampleImages = Array.isArray(body.sampleImages)
+      ? body.sampleImages.filter(isValidImageUrl).slice(0, 2)
+      : [];
+
+    const focusNote =
+      typeof body.focusNote === 'string'
+        ? body.focusNote.trim().slice(0, 300)
+        : undefined;
+
+    try {
+      const result = await searchPaperMarkScheme({
+        paper: paperStub,
+        sampleImages,
+        focusNote,
+      });
+      res.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Mark scheme search failed while querying Gemini API.';
+      const status =
+        message.includes('GEMINI_API_KEY') || message.includes('PERMISSION_DENIED')
+          ? 400
+          : 502;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // Step 2 of Full-PDF Examiner Check: Annotate up to 6 pages per batch against retrieved mark scheme
+  app.post('/api/examiner/check-batch', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({
+        error: 'Sign in with a verified Firebase account to run AI Examiner checks.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      paper?: Partial<PastPaper>;
+      markSchemeSummary?: unknown;
+      pages?: Array<{ pageNumber?: unknown; rasterImageDataUrl?: unknown }>;
+      focusNote?: unknown;
+    };
+
+    if (!body.paper || !Array.isArray(body.pages) || body.pages.length === 0) {
+      res.status(400).json({ error: 'Paper metadata and at least one page are required.' });
+      return;
+    }
+    if (body.pages.length > 6) {
+      res.status(400).json({ error: 'Maximum 6 pages per AI annotation batch.' });
+      return;
+    }
+
+    const validPages: Array<{ pageNumber: number; pageImageDataUrl: string }> = [];
+    for (const item of body.pages) {
+      const pageNumber = Number(item?.pageNumber);
+      if (
+        !Number.isInteger(pageNumber) ||
+        pageNumber < 1 ||
+        pageNumber > 60 ||
+        !isValidImageUrl(item?.rasterImageDataUrl)
+      ) {
+        res.status(400).json({ error: 'Invalid page number or page image data URL.' });
+        return;
+      }
+      validPages.push({ pageNumber, pageImageDataUrl: item.rasterImageDataUrl });
+    }
+
+    const paperStub: PastPaper = {
+      id: String(body.paper.id || 'paper'),
+      title: String(body.paper.title || 'Past Paper'),
+      board: VALID_BOARD_SET.has(String(body.paper.board))
+        ? (body.paper.board as ExamBoard)
+        : 'Cambridge CAIE',
+      subject: String(body.paper.subject || 'Mathematics'),
+      paperCode: String(body.paper.paperCode || '9709'),
+      session: String(body.paper.session || '2024'),
+      level: String(body.paper.level || 'A-Level'),
+      sharedBy: verifiedUser.displayName || verifiedUser.email,
+      isCommunityShared: Boolean(body.paper.isCommunityShared),
+      createdAt: new Date().toISOString(),
+      totalMarks: Number(body.paper.totalMarks) || 75,
+      pages: [],
+      checkCount: 0,
+    };
+
+    const markSchemeSummary =
+      typeof body.markSchemeSummary === 'string' && body.markSchemeSummary.trim()
+        ? body.markSchemeSummary.trim()
+        : `Official ${paperStub.board} ${paperStub.paperCode} marking scheme.`;
+    const focusNote =
+      typeof body.focusNote === 'string'
+        ? body.focusNote.trim().slice(0, 300)
+        : undefined;
+
+    try {
+      const pageResults = await annotatePaperPageBatch({
+        paper: paperStub,
+        markSchemeSummary,
+        pages: validPages,
+        focusNote,
+      });
+      res.json({ pageResults });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Batch examiner annotation failed while querying Gemini API.';
+      const status =
+        message.includes('GEMINI_API_KEY') || message.includes('PERMISSION_DENIED')
+          ? 400
+          : 502;
+      res.status(status).json({ error: message });
+    }
+  });
+
   // Prepare real English speaking script & rubric via Google Search grounding
   app.post('/api/speaking/script', async (req, res) => {
     const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
@@ -370,9 +529,9 @@ async function startServer() {
       return;
     }
 
-    if (!Array.isArray(body.pages) || body.pages.length === 0 || body.pages.length > 24) {
+    if (!Array.isArray(body.pages) || body.pages.length === 0 || body.pages.length > 60) {
       res.status(400).json({
-        error: 'Upload between 1 and 24 extracted PDF page images.',
+        error: 'Upload between 1 and 60 extracted PDF page images.',
       });
       return;
     }
@@ -541,6 +700,41 @@ async function startServer() {
     saveStore(store);
     res.json({ subscription: store.subscription });
   });
+
+  // Guarantee unmatched /api/* routes return JSON instead of falling through to SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Guarantee Express body-parser (413/400) or route errors on /api/* return JSON, never HTML
+  app.use(
+    '/api',
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      const errObj = err as {
+        status?: unknown;
+        statusCode?: unknown;
+        type?: unknown;
+      };
+      const status =
+        typeof errObj?.status === 'number'
+          ? errObj.status
+          : typeof errObj?.statusCode === 'number'
+            ? errObj.statusCode
+            : 500;
+      const message =
+        status === 413 || errObj?.type === 'entity.too.large'
+          ? 'Request payload exceeded the server size limit. Try fewer pages per batch.'
+          : err instanceof Error
+            ? err.message
+            : 'Unexpected API server error.';
+      res.status(status).json({ error: message });
+    }
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

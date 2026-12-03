@@ -147,7 +147,7 @@ service cloud.firestore {
         && data.paperCode.size() <= 24
         && data.pageNumber is int
         && data.pageNumber >= 1
-        && data.pageNumber <= 50
+        && data.pageNumber <= 60
         && data.checkedAt is string
         && data.checkedAt.size() <= 40
         && data.scoreAwarded is int
@@ -228,7 +228,7 @@ service cloud.firestore {
         && data.totalMarks <= 300
         && data.pageCount is int
         && data.pageCount >= 1
-        && data.pageCount <= 24
+        && data.pageCount <= 60
         && data.checkCount is int
         && data.checkCount >= 0
         && (!('markSchemeSummary' in data) || (data.markSchemeSummary is string && data.markSchemeSummary.size() <= 4000))
@@ -267,7 +267,7 @@ service cloud.firestore {
         ])
         && data.pageNumber is int
         && data.pageNumber >= 1
-        && data.pageNumber <= 24
+        && data.pageNumber <= 60
         && data.paperId is string
         && data.paperId == paperId
         && isValidId(data.paperId)
