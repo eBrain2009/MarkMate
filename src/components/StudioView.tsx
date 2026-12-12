@@ -412,10 +412,7 @@ export function StudioView({
           if (
             slice.length > 1 &&
             batchErr instanceof ApiGatewayHtmlError &&
-            (batchErr.status === 413 ||
-              batchErr.status === 502 ||
-              batchErr.status === 503 ||
-              batchErr.status === 504)
+            (batchErr.status === 413 || batchErr.status >= 500)
           ) {
             // Fall back to 1 page per request so proxy size/timeout limits cannot block multi-page PDFs
             pageResults = [];
@@ -955,7 +952,7 @@ export function StudioView({
                 )}
                 <p className="mt-2 max-w-md text-xs text-slate-500">
                   Checking {paper.board} {paper.paperCode} ({paper.session})
-                  via Google Search grounding and marking every page.
+                  via live web mark scheme search and marking every page.
                 </p>
               </div>
             ) : viewMode === 'split' ? (
@@ -1095,31 +1092,41 @@ export function StudioView({
                 </span>
 
                 {user && user.emailVerified ? (
-                  <button
-                    type="button"
-                    disabled={checking || !quotaStatus.allowed}
-                    onClick={() => void handleRunFullPaperCheck()}
-                    data-testid="check-entire-pdf-btn"
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-800 rounded-lg hover:bg-blue-900 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                  >
-                    {checking ? (
-                      <>
-                        <Loader2
-                          className="h-4 w-4 animate-spin"
-                          aria-hidden="true"
-                        />
-                        <span>Checking Entire PDF...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-4 w-4" aria-hidden="true" />
-                        <span>
-                          Check Entire PDF ({sortedPages.length}{' '}
-                          {sortedPages.length === 1 ? 'page' : 'pages'} · 1 credit)
-                        </span>
-                      </>
-                    )}
-                  </button>
+                  quotaStatus.allowed ? (
+                    <button
+                      type="button"
+                      disabled={checking}
+                      onClick={() => void handleRunFullPaperCheck()}
+                      data-testid="check-entire-pdf-btn"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-800 rounded-lg hover:bg-blue-900 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      {checking ? (
+                        <>
+                          <Loader2
+                            className="h-4 w-4 animate-spin"
+                            aria-hidden="true"
+                          />
+                          <span>Checking Entire PDF...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-4 w-4" aria-hidden="true" />
+                          <span>
+                            Check Entire PDF ({sortedPages.length}{' '}
+                            {sortedPages.length === 1 ? 'page' : 'pages'} · 1 credit)
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onGoToBilling}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <span>Upgrade to Pro ($20/mo)</span>
+                    </button>
+                  )
                 ) : (
                   <button
                     type="button"

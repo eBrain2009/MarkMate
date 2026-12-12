@@ -3,9 +3,27 @@ import path from 'path';
 import type { PastPaper, SubscriptionState } from '../types.ts';
 import { FREE_PREVIEW_LIMIT } from '../utils/quota.ts';
 
+export interface DodoPaymentRecord {
+  uid?: string;
+  email?: string;
+  sessionId?: string;
+  paymentId?: string;
+  subscriptionId?: string;
+  customerId?: string;
+  planId: 'pro_20';
+  status: 'pending' | 'active' | 'cancelled' | 'failed';
+  amountCents?: number;
+  currency?: string;
+  lastEventType?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AppStore {
   papers: PastPaper[];
   subscription: SubscriptionState;
+  paymentSessions: Record<string, DodoPaymentRecord>;
+  userSubscriptions: Record<string, DodoPaymentRecord>;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -46,6 +64,8 @@ export function loadStore(): AppStore {
     const initial: AppStore = {
       papers: [],
       subscription: createEmptySubscription(),
+      paymentSessions: {},
+      userSubscriptions: {},
     };
     saveStore(initial);
     return initial;
@@ -60,11 +80,21 @@ export function loadStore(): AppStore {
     return {
       papers: parsed.papers,
       subscription: parsed.subscription,
+      paymentSessions:
+        parsed.paymentSessions && typeof parsed.paymentSessions === 'object'
+          ? parsed.paymentSessions
+          : {},
+      userSubscriptions:
+        parsed.userSubscriptions && typeof parsed.userSubscriptions === 'object'
+          ? parsed.userSubscriptions
+          : {},
     };
   } catch {
     const fallback: AppStore = {
       papers: [],
       subscription: createEmptySubscription(),
+      paymentSessions: {},
+      userSubscriptions: {},
     };
     saveStore(fallback);
     return fallback;

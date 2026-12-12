@@ -33,35 +33,39 @@ export async function verifyFirebaseIdToken(
   const apiKey = getFirebaseWebApiKey();
   if (!apiKey) return null;
 
-  const res = await fetch(
-    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
-      apiKey
-    )}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken }),
-    }
-  );
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
+        apiKey
+      )}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
 
-  if (!res.ok) return null;
+    if (!res.ok) return null;
 
-  const data = (await res.json()) as {
-    users?: Array<{
-      localId?: string;
-      email?: string;
-      emailVerified?: boolean;
-      displayName?: string;
-    }>;
-  };
+    const data = (await res.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        displayName?: string;
+      }>;
+    };
 
-  const user = data.users?.[0];
-  if (!user?.localId || !user?.email) return null;
+    const user = data.users?.[0];
+    if (!user?.localId || !user?.email) return null;
 
-  return {
-    uid: user.localId,
-    email: user.email,
-    emailVerified: Boolean(user.emailVerified),
-    displayName: user.displayName,
-  };
+    return {
+      uid: user.localId,
+      email: user.email,
+      emailVerified: Boolean(user.emailVerified),
+      displayName: user.displayName,
+    };
+  } catch {
+    return null;
+  }
 }

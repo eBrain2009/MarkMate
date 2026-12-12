@@ -21,9 +21,9 @@ import {
 
 export function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error(
-      'GEMINI_API_KEY is missing. Configure it in Settings > Secrets to run live mark scheme searches, examiner annotations, and Gemini Live speaking exams.'
+      'GEMINI_API_KEY is missing. Configure it in Settings > Secrets to run live mark scheme searches and examiner annotations.'
     );
   }
   return new GoogleGenAI({
@@ -34,6 +34,46 @@ export function createGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function isNonRetryableGeminiError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.includes('GEMINI_API_KEY') ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('NOT_FOUND') ||
+    msg.includes('API key not valid')
+  );
+}
+
+async function withGeminiRetry<T>(fn: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (isNonRetryableGeminiError(err) || attempt === 2) {
+        throw err;
+      }
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      const isTransient =
+        msg.includes('429') ||
+        msg.includes('503') ||
+        msg.includes('500') ||
+        msg.includes('RESOURCE_EXHAUSTED') ||
+        msg.includes('UNAVAILABLE') ||
+        msg.includes('fetch failed') ||
+        msg.includes('ECONNRESET') ||
+        msg.includes('ETIMEDOUT');
+      if (!isTransient) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 600 * Math.pow(2, attempt)));
+    }
+  }
+  throw lastError;
 }
 
 function parseInlineImage(dataUrl: string): {
@@ -125,14 +165,32 @@ export async function runExaminerCheckWithWebSearch(params: {
   }
   searchParts.push({ text: searchPrompt });
 
-  const searchResponse = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: { parts: searchParts },
-    config: {
-      tools: [{ googleSearch: {} }],
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-    },
-  });
+  const runGroundedSearch = (
+    parts: Array<
+      { text: string } | { inlineData: { mimeType: string; data: string } }
+    >
+  ) =>
+    withGeminiRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [{ role: 'user', parts }],
+        config: {
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      })
+    );
+
+  let searchResponse;
+  try {
+    searchResponse = await runGroundedSearch(searchParts);
+  } catch (err) {
+    if (inlineImg && !isNonRetryableGeminiError(err)) {
+      searchResponse = await runGroundedSearch([{ text: searchPrompt }]);
+    } else {
+      throw err;
+    }
+  }
 
   const markSchemeSummary =
     (searchResponse.text ?? '').trim() ||
@@ -180,12 +238,13 @@ export async function runExaminerCheckWithWebSearch(params: {
   }
   analyzeParts.push({ text: annotationPrompt });
 
-  const analysisResponse = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: { parts: analyzeParts },
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-      responseMimeType: 'application/json',
+  const analysisResponse = await withGeminiRetry(() =>
+    ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: [{ role: 'user', parts: analyzeParts }],
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+        responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
         properties: {
@@ -258,7 +317,7 @@ export async function runExaminerCheckWithWebSearch(params: {
         required: ['annotations', 'criteria'],
       },
     },
-  });
+  }));
 
   const parsed = safeParseGeminiJson<{
     annotations?: Partial<ExaminerAnnotation>[];
@@ -337,14 +396,32 @@ export async function searchPaperMarkScheme(params: {
   }
   searchParts.push({ text: searchPrompt });
 
-  const searchResponse = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: { parts: searchParts },
-    config: {
-      tools: [{ googleSearch: {} }],
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-    },
-  });
+  const runGroundedSearch = (
+    parts: Array<
+      { text: string } | { inlineData: { mimeType: string; data: string } }
+    >
+  ) =>
+    withGeminiRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [{ role: 'user', parts }],
+        config: {
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      })
+    );
+
+  let searchResponse;
+  try {
+    searchResponse = await runGroundedSearch(searchParts);
+  } catch (err) {
+    if ((params.sampleImages ?? []).length > 0 && !isNonRetryableGeminiError(err)) {
+      searchResponse = await runGroundedSearch([{ text: searchPrompt }]);
+    } else {
+      throw err;
+    }
+  }
 
   const markSchemeSummary =
     (searchResponse.text ?? '').trim() ||
@@ -404,19 +481,26 @@ export async function annotatePaperPageBatch(params: {
     },
   ];
 
+  let imageCount = 0;
   for (const p of params.pages) {
     const inlineImg = parseInlineImage(p.pageImageDataUrl);
     if (!inlineImg) continue;
+    imageCount += 1;
     parts.push({ text: `--- PAGE ${p.pageNumber} ---` });
     parts.push({ inlineData: inlineImg });
   }
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: { parts },
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      responseMimeType: 'application/json',
+  if (imageCount === 0) {
+    throw new Error('No valid page images were provided for AI checking.');
+  }
+
+  const response = await withGeminiRetry(() =>
+    ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: [{ role: 'user', parts }],
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
         properties: {
@@ -474,7 +558,7 @@ export async function annotatePaperPageBatch(params: {
         required: ['pageResults'],
       },
     },
-  });
+  }));
 
   const parsed = safeParseGeminiJson<{
     pageResults?: Array<{

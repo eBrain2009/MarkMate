@@ -1,7 +1,19 @@
 import type { User } from 'firebase/auth';
-import { CreditCard, Loader2, LogIn } from 'lucide-react';
+import {
+  CheckCircle2,
+  CreditCard,
+  ExternalLink,
+  Info,
+  Loader2,
+  LogIn,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
 import { useState } from 'react';
-import { switchToStarterInFirestore } from '../services/firestoreService';
+import {
+  activateProPlanInFirestore,
+  switchToStarterInFirestore,
+} from '../services/firestoreService';
 import type { SubscriptionState } from '../types';
 import { parseApiJsonResponse } from '../utils/apiResponse';
 import {
@@ -21,14 +33,22 @@ export interface DodoStatus {
   monthlyLimit: number;
 }
 
+export interface PaymentNotice {
+  tone: 'success' | 'info' | 'error';
+  message: string;
+}
+
 interface SubscriptionViewProps {
   user: User | null;
   subscription: SubscriptionState;
   dodoStatus: DodoStatus;
   confirmingPayment: boolean;
-  paymentNotice: string | null;
+  paymentNotice: PaymentNotice | null;
+  onPaymentNotice: (notice: PaymentNotice | null) => void;
   onRequireAuth: () => void;
 }
+
+const PENDING_SESSION_STORAGE_KEY = 'markmate_pending_dodo_session';
 
 export function SubscriptionView({
   user,
@@ -36,10 +56,18 @@ export function SubscriptionView({
   dodoStatus,
   confirmingPayment,
   paymentNotice,
+  onPaymentNotice,
   onRequireAuth,
 }: SubscriptionViewProps) {
   const [processing, setProcessing] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [openingPortal, setOpeningPortal] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingCheckout, setPendingCheckout] = useState<{
+    checkoutUrl: string;
+    sessionId: string;
+  } | null>(null);
+  const [portalLink, setPortalLink] = useState<string | null>(null);
 
   const remaining = getRemainingChecks(subscription);
   const usagePct = getUsagePercent(subscription);
@@ -50,6 +78,7 @@ export function SubscriptionView({
 
   async function handleDodoUpgrade() {
     setErrorMsg(null);
+    onPaymentNotice(null);
     if (!user || !user.emailVerified) {
       onRequireAuth();
       return;
@@ -71,22 +100,216 @@ export function SubscriptionView({
         sessionId?: string;
         error?: string;
       }>(res, 'Could not initialize Dodo Payments checkout');
-      if (!payload.checkoutUrl) {
+
+      if (!payload.checkoutUrl || !payload.sessionId) {
         throw new Error(
           payload.error ?? 'Could not initialize Dodo Payments checkout.'
         );
       }
-      window.location.assign(payload.checkoutUrl);
+
+      try {
+        window.localStorage.setItem(
+          PENDING_SESSION_STORAGE_KEY,
+          payload.sessionId
+        );
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
+
+      setPendingCheckout({
+        checkoutUrl: payload.checkoutUrl,
+        sessionId: payload.sessionId,
+      });
+
+      const isInsideIframe =
+        typeof window !== 'undefined' && window.self !== window.top;
+      if (!isInsideIframe) {
+        window.location.assign(payload.checkoutUrl);
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Dodo Payments checkout failed.'
       );
+    } finally {
       setProcessing(false);
+    }
+  }
+
+  async function handleVerifyPendingCheckout() {
+    if (!user || !user.emailVerified || !pendingCheckout) {
+      onRequireAuth();
+      return;
+    }
+    setErrorMsg(null);
+    setVerifying(true);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/payments/dodo/confirm', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ sessionId: pendingCheckout.sessionId }),
+      });
+      const payload = await parseApiJsonResponse<{
+        verified?: boolean;
+        status?: string;
+        sessionId?: string;
+        subscriptionId?: string;
+        paymentId?: string;
+        error?: string;
+      }>(res, 'Unable to verify checkout session');
+
+      if (payload.verified) {
+        const refId =
+          payload.sessionId ||
+          payload.subscriptionId ||
+          payload.paymentId ||
+          pendingCheckout.sessionId;
+        await activateProPlanInFirestore(
+          user.uid,
+          subscription.checksUsed,
+          refId
+        );
+        try {
+          window.localStorage.removeItem(PENDING_SESSION_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+        setPendingCheckout(null);
+        onPaymentNotice({
+          tone: 'success',
+          message:
+            'MarkMate Pro ($20/month · 50 checks) is now active via Dodo Payments.',
+        });
+      } else {
+        onPaymentNotice({
+          tone: 'info',
+          message:
+            payload.error ??
+            `Payment is currently "${payload.status ?? 'pending'}". Complete checkout in the Dodo tab, then click Verify Now again.`,
+        });
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not verify payment status.'
+      );
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  async function handleReconcilePurchase() {
+    if (!user || !user.emailVerified) {
+      onRequireAuth();
+      return;
+    }
+    setErrorMsg(null);
+    onPaymentNotice(null);
+    setVerifying(true);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/payments/dodo/reconcile', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      const payload = await parseApiJsonResponse<{
+        verified?: boolean;
+        sessionId?: string;
+        subscriptionId?: string;
+        paymentId?: string;
+        error?: string;
+      }>(res, 'Could not check Dodo subscription status');
+
+      if (payload.verified) {
+        const refId =
+          payload.sessionId ||
+          payload.subscriptionId ||
+          payload.paymentId ||
+          `dodo_${user.uid}`;
+        await activateProPlanInFirestore(
+          user.uid,
+          subscription.checksUsed,
+          refId
+        );
+        onPaymentNotice({
+          tone: 'success',
+          message:
+            'Verified active MarkMate Pro subscription from Dodo Payments.',
+        });
+      } else {
+        onPaymentNotice({
+          tone: 'info',
+          message:
+            payload.error ??
+            'No active MarkMate Pro subscription was found for this account yet.',
+        });
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to check Dodo subscription status.'
+      );
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  async function handleOpenBillingPortal() {
+    if (!user || !user.emailVerified) {
+      onRequireAuth();
+      return;
+    }
+    setErrorMsg(null);
+    setOpeningPortal(true);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/payments/dodo/portal', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      const payload = await parseApiJsonResponse<{
+        portalUrl?: string;
+        error?: string;
+      }>(res, 'Unable to open billing portal');
+
+      if (!payload.portalUrl) {
+        throw new Error(payload.error ?? 'Billing portal URL was not returned.');
+      }
+
+      setPortalLink(payload.portalUrl);
+      const isInsideIframe =
+        typeof window !== 'undefined' && window.self !== window.top;
+      if (!isInsideIframe) {
+        window.location.assign(payload.portalUrl);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to create customer billing portal link.'
+      );
+    } finally {
+      setOpeningPortal(false);
     }
   }
 
   async function handleSwitchStarter() {
     setErrorMsg(null);
+    onPaymentNotice(null);
     if (!user || !user.emailVerified) {
       onRequireAuth();
       return;
@@ -101,6 +324,10 @@ export function SubscriptionView({
     setProcessing(true);
     try {
       await switchToStarterInFirestore(user.uid, subscription.checksUsed);
+      onPaymentNotice({
+        tone: 'info',
+        message: 'Switched back to Starter Preview (3 checks/month).',
+      });
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Could not update subscription plan.'
@@ -123,25 +350,46 @@ export function SubscriptionView({
           <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
             Simple monthly pricing built for focused exam preparation: $20/month
             for 50 full past-paper examiner checks with live web mark scheme
-            lookup, billed via Dodo Payments.
+            lookup, billed securely via Dodo Payments.
           </p>
         </div>
 
-        <div className="text-xs font-mono text-slate-500 whitespace-nowrap shrink-0">
-          Dodo Payments · {dodoStatus.environment === 'live_mode' ? 'Live' : 'Test mode'}
+        <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0">
+          <ShieldCheck className="h-4 w-4 text-blue-800" aria-hidden="true" />
+          <span>Secured by Dodo Payments</span>
         </div>
       </div>
 
       {confirmingPayment && (
         <div className="flex items-center gap-2.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-          <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+          <Loader2
+            className="h-4 w-4 animate-spin shrink-0"
+            aria-hidden="true"
+          />
           <span>Confirming your Dodo Payments checkout session...</span>
         </div>
       )}
 
       {paymentNotice && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-          {paymentNotice}
+        <div
+          role={paymentNotice.tone === 'error' ? 'alert' : 'status'}
+          className={`flex items-start gap-2.5 rounded-lg border px-4 py-3 text-sm ${
+            paymentNotice.tone === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : paymentNotice.tone === 'error'
+                ? 'border-red-200 bg-red-50 text-red-900'
+                : 'border-blue-200 bg-blue-50 text-blue-900'
+          }`}
+        >
+          {paymentNotice.tone === 'success' ? (
+            <CheckCircle2
+              className="h-4 w-4 mt-0.5 shrink-0 text-emerald-700"
+              aria-hidden="true"
+            />
+          ) : (
+            <Info className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>{paymentNotice.message}</span>
         </div>
       )}
 
@@ -268,7 +516,7 @@ export function SubscriptionView({
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-slate-600">PDF-to-image page extraction</dt>
                 <dd className="font-mono tabular-nums text-slate-900">
-                  Up to 24 pages / paper
+                  Up to 60 pages / paper
                 </dd>
               </div>
               <div className="flex items-center justify-between py-2.5">
@@ -278,47 +526,163 @@ export function SubscriptionView({
                 </dd>
               </div>
               <div className="flex items-center justify-between py-2.5">
+                <dt className="text-slate-600">Exports &amp; study tools</dt>
+                <dd className="font-medium text-slate-900">
+                  Annotated .PDF + Speaking Lab
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
                 <dt className="text-slate-600">Billing provider</dt>
                 <dd className="font-medium text-slate-900">Dodo Payments</dd>
               </div>
             </dl>
           </div>
 
-          <div className="mt-6 space-y-2.5">
+          <div className="mt-6 space-y-3">
             {subscription.planId === 'pro_20' ? (
-              <div className="w-full rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-center text-sm font-semibold text-blue-900">
-                Active Plan · $20/month (50 checks)
+              <div className="space-y-2.5">
+                <div className="w-full rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-center text-sm font-semibold text-blue-900">
+                  Active Plan · $20/month (50 checks)
+                </div>
+
+                {subscription.dodoSessionId && (
+                  <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+                    <span>Dodo Billing Ref</span>
+                    <span className="font-mono text-slate-700 truncate max-w-[200px]">
+                      {subscription.dodoSessionId}
+                    </span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={openingPortal}
+                  onClick={() => void handleOpenBillingPortal()}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
+                >
+                  {openingPortal ? (
+                    <Loader2
+                      className="h-3.5 w-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>Manage Billing &amp; Invoices</span>
+                </button>
+
+                {portalLink && (
+                  <a
+                    href={portalLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+                  >
+                    <span>Open Dodo Customer Portal</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                )}
               </div>
             ) : (
               <>
                 <button
                   type="button"
-                  disabled={processing}
+                  disabled={processing || verifying}
                   onClick={() => void handleDodoUpgrade()}
+                  data-testid="upgrade-pro-btn"
                   className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-900 transition-colors disabled:opacity-50"
                 >
                   {processing ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    <Loader2
+                      className="h-4 w-4 animate-spin"
+                      aria-hidden="true"
+                    />
                   ) : (
                     <CreditCard className="h-4 w-4" aria-hidden="true" />
                   )}
                   <span>
                     {processing
-                      ? 'Opening Dodo Checkout...'
+                      ? 'Preparing Dodo Checkout...'
                       : 'Upgrade via Dodo Payments ($20/mo)'}
                   </span>
                 </button>
+
+                {pendingCheckout && (
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/80 p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-xs text-blue-950">
+                        <span className="font-semibold block">
+                          Checkout session ready
+                        </span>
+                        <span className="text-blue-900/80">
+                          Complete payment in Dodo&apos;s secure checkout tab,
+                          then verify your upgrade below.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPendingCheckout(null)}
+                        className="text-[11px] font-medium text-blue-800 hover:underline shrink-0"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <a
+                        href={pendingCheckout.checkoutUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-800 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-900 transition-colors"
+                      >
+                        <span>Continue to Dodo Checkout</span>
+                        <ExternalLink
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                      </a>
+                      <button
+                        type="button"
+                        disabled={verifying}
+                        onClick={() => void handleVerifyPendingCheckout()}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-white px-3 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-50 transition-colors disabled:opacity-50"
+                      >
+                        {verifying ? (
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <RefreshCw
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>I Completed Payment · Verify</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {user && dodoStatus.configured && (
+                  <button
+                    type="button"
+                    disabled={verifying || processing}
+                    onClick={() => void handleReconcilePurchase()}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${verifying ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>Already paid? Verify / Restore Pro Purchase</span>
+                  </button>
+                )}
+
                 {!dodoStatus.configured && (
-                  <p className="text-[11px] text-slate-500">
-                    Configure{' '}
-                    <span className="font-mono text-slate-700">
-                      DODO_PAYMENTS_API_KEY
-                    </span>{' '}
-                    and{' '}
-                    <span className="font-mono text-slate-700">
-                      DODO_PRO_PRODUCT_ID
-                    </span>{' '}
-                    in Settings &gt; Secrets to activate hosted Dodo checkout.
+                  <p className="text-xs text-slate-500">
+                    Hosted Dodo checkout requires your Dodo Payments API key and
+                    MarkMate Pro product ID configured in app Secrets.
                   </p>
                 )}
               </>
@@ -359,12 +723,14 @@ export function SubscriptionView({
                 </dd>
               </div>
               <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">Community past paper browsing</dt>
+                <dt className="text-slate-600">Community library &amp; Solving</dt>
                 <dd className="font-medium text-slate-900">Included</dd>
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-slate-600">PDF-to-image extractor</dt>
-                <dd className="font-medium text-slate-900">Included</dd>
+                <dd className="font-mono tabular-nums text-slate-900">
+                  Up to 60 pages / paper
+                </dd>
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-slate-600">Quota cap enforcement</dt>

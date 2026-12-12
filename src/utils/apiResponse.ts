@@ -80,7 +80,7 @@ export async function parseApiJsonResponse<T>(
       typeof (parsed as { error?: unknown }).error === 'string'
         ? (parsed as { error: string }).error
         : `${fallbackError} (HTTP ${res.status})`;
-    throw new Error(errMsg);
+    throw new ApiGatewayHtmlError(res.status, errMsg);
   }
 
   return parsed as T;

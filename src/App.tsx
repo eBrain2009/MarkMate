@@ -5,11 +5,13 @@ import { AuthPage } from './components/AuthPage';
 import { LibraryView } from './components/LibraryView';
 import { ProfileView } from './components/ProfileView';
 import { Sidebar, type WorkspaceTab } from './components/Sidebar';
+import { SolvingView } from './components/SolvingView';
 import { SpeakingLabView } from './components/SpeakingLabView';
 import { StudioView } from './components/StudioView';
 import {
   SubscriptionView,
   type DodoStatus,
+  type PaymentNotice,
 } from './components/SubscriptionView';
 import { UploadView } from './components/UploadView';
 import { auth } from './firebase';
@@ -29,6 +31,7 @@ import type {
   SubscriptionState,
 } from './types';
 import { parseApiJsonResponse } from './utils/apiResponse';
+import { parseDodoReturnParams } from './utils/dodoValidation';
 import { FREE_PREVIEW_LIMIT } from './utils/quota';
 
 function createDefaultGuestSubscription(): SubscriptionState {
@@ -84,7 +87,9 @@ export default function App() {
   );
   const [dodoStatus, setDodoStatus] = useState<DodoStatus>(DEFAULT_DODO_STATUS);
   const [confirmingPayment, setConfirmingPayment] = useState(false);
-  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+  const [paymentNotice, setPaymentNotice] = useState<PaymentNotice | null>(
+    null
+  );
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('library');
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
@@ -94,6 +99,8 @@ export default function App() {
   const [focusCommentsNonce, setFocusCommentsNonce] = useState(0);
 
   const confirmedSessionRef = useRef<string | null>(null);
+  const checksUsedRef = useRef(subscription.checksUsed);
+  checksUsedRef.current = subscription.checksUsed;
 
   // Listen to Firebase Auth state
   useEffect(() => {
@@ -164,70 +171,129 @@ export default function App() {
     return () => unsub();
   }, [authReady, inWorkspace, user]);
 
-  // Handle Dodo Payments checkout redirect confirmation (?dodo_status=success&session_id=...)
+  // Handle Dodo Payments checkout redirect confirmation (?dodo_status=success|cancelled|failed&...)
   useEffect(() => {
     if (!authReady || !user || !user.emailVerified) return;
-    const params = new URLSearchParams(window.location.search);
-    const dodoResult = params.get('dodo_status');
-    const sessionId =
-      params.get('session_id') ||
-      params.get('checkout_session_id') ||
-      params.get('payment_id');
 
-    if (
-      dodoResult === 'success' &&
-      sessionId &&
-      confirmedSessionRef.current !== sessionId
-    ) {
-      confirmedSessionRef.current = sessionId;
-      setActiveTab('billing');
-      setConfirmingPayment(true);
-
-      void (async () => {
-        try {
-          const idToken = await user.getIdToken();
-          const res = await fetch('/api/payments/dodo/confirm', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${idToken}`,
-            },
-            body: JSON.stringify({ sessionId }),
-          });
-          const payload = await parseApiJsonResponse<{
-            verified?: boolean;
-            sessionId?: string;
-            error?: string;
-          }>(res, 'Payment confirmation pending webhook verification');
-
-          if (payload.verified) {
-            await activateProPlanInFirestore(
-              user.uid,
-              subscription.checksUsed,
-              sessionId
-            );
-            setPaymentNotice(
-              'MarkMate Pro ($20/month · 50 checks) is now active via Dodo Payments.'
-            );
-          } else {
-            setPaymentNotice(
-              payload.error ??
-                'Payment confirmation pending webhook verification.'
-            );
-          }
-        } catch {
-          setPaymentNotice(
-            'Unable to verify Dodo checkout session automatically; refresh once payment settles.'
-          );
-        } finally {
-          setConfirmingPayment(false);
-          const cleanUrl = window.location.pathname;
-          window.history.replaceState({}, '', cleanUrl);
-        }
-      })();
+    let storedSession: string | null = null;
+    try {
+      storedSession = window.localStorage.getItem(
+        'markmate_pending_dodo_session'
+      );
+    } catch {
+      storedSession = null;
     }
-  }, [authReady, user, subscription.checksUsed]);
+
+    const parsed = parseDodoReturnParams(
+      window.location.search,
+      storedSession
+    );
+    if (parsed.outcome === 'none') return;
+
+    const cleanUrl = () => {
+      window.history.replaceState({}, '', window.location.pathname);
+    };
+    const clearPendingStorage = () => {
+      try {
+        window.localStorage.removeItem('markmate_pending_dodo_session');
+      } catch {
+        // ignore
+      }
+    };
+
+    if (parsed.outcome === 'cancelled') {
+      setActiveTab('billing');
+      setPaymentNotice({
+        tone: 'info',
+        message:
+          'Checkout was cancelled before payment. Your current plan has not changed.',
+      });
+      clearPendingStorage();
+      cleanUrl();
+      return;
+    }
+
+    if (parsed.outcome === 'failed') {
+      setActiveTab('billing');
+      setPaymentNotice({
+        tone: 'error',
+        message:
+          'Your Dodo Payments transaction did not complete. No charge was applied — you can try again below.',
+      });
+      clearPendingStorage();
+      cleanUrl();
+      return;
+    }
+
+    const refKey =
+      parsed.sessionId || parsed.paymentId || parsed.subscriptionId;
+    if (!refKey || confirmedSessionRef.current === refKey) return;
+
+    confirmedSessionRef.current = refKey;
+    setActiveTab('billing');
+    setConfirmingPayment(true);
+
+    void (async () => {
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch('/api/payments/dodo/confirm', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            sessionId: parsed.sessionId,
+            paymentId: parsed.paymentId,
+            subscriptionId: parsed.subscriptionId,
+          }),
+        });
+        const payload = await parseApiJsonResponse<{
+          verified?: boolean;
+          sessionId?: string;
+          paymentId?: string;
+          subscriptionId?: string;
+          error?: string;
+        }>(res, 'Payment confirmation pending webhook verification');
+
+        if (payload.verified) {
+          const confirmedRef =
+            payload.sessionId ||
+            payload.subscriptionId ||
+            payload.paymentId ||
+            refKey;
+          await activateProPlanInFirestore(
+            user.uid,
+            checksUsedRef.current,
+            confirmedRef
+          );
+          clearPendingStorage();
+          setPaymentNotice({
+            tone: 'success',
+            message:
+              'MarkMate Pro ($20/month · 50 checks) is now active via Dodo Payments.',
+          });
+        } else {
+          setPaymentNotice({
+            tone: 'info',
+            message:
+              payload.error ??
+              'Payment confirmation is pending verification. Click Verify / Restore Pro Purchase once payment settles.',
+          });
+        }
+      } catch {
+        setPaymentNotice({
+          tone: 'info',
+          message:
+            'Unable to verify Dodo checkout session automatically; click Verify / Restore Pro Purchase once payment settles.',
+        });
+      } finally {
+        setConfirmingPayment(false);
+        cleanUrl();
+      }
+    })();
+  }, [authReady, user]);
 
   // Merge live Firestore documents with active-session overlays and engagement counts
   const papers = useMemo(() => {
@@ -393,15 +459,17 @@ export default function App() {
   const breadcrumbLabel =
     activeTab === 'library'
       ? 'Shared Library'
-      : activeTab === 'studio'
-        ? `Paper Studio / ${selectedPaper?.paperCode ?? 'Select Paper'}`
-        : activeTab === 'speaking'
-          ? 'English Speaking Lab'
-          : activeTab === 'upload'
-            ? 'Upload & PDF Extractor'
-            : activeTab === 'profile'
-              ? 'Creator Channel'
-              : 'Plan & Usage ($20/mo)';
+      : activeTab === 'solving'
+        ? 'Solving Workspace'
+        : activeTab === 'studio'
+          ? `Paper Studio / ${selectedPaper?.paperCode ?? 'Select Paper'}`
+          : activeTab === 'speaking'
+            ? 'English Speaking Lab'
+            : activeTab === 'upload'
+              ? 'Upload & PDF Extractor'
+              : activeTab === 'profile'
+                ? 'Creator Channel'
+                : 'Plan & Usage ($20/mo)';
 
   const activeProfileUid =
     selectedProfileUid ?? (user?.emailVerified ? user.uid : null);
@@ -446,6 +514,16 @@ export default function App() {
               onToggleLike={handleToggleLike}
               onToggleShare={handleToggleShare}
               onGoToUpload={() => setActiveTab('upload')}
+            />
+          )}
+
+          {activeTab === 'solving' && (
+            <SolvingView
+              user={user?.emailVerified ? user : null}
+              defaultAuthorName={currentProfile?.displayName}
+              papers={papers}
+              onPaperSavedForStudio={handlePaperCreated}
+              onRequireAuth={() => setExplorePublic(false)}
             />
           )}
 
@@ -497,6 +575,7 @@ export default function App() {
               dodoStatus={dodoStatus}
               confirmingPayment={confirmingPayment}
               paymentNotice={paymentNotice}
+              onPaymentNotice={setPaymentNotice}
               onRequireAuth={() => setExplorePublic(false)}
             />
           )}

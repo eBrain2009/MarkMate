@@ -7,6 +7,7 @@ import {
   LogOut,
   Mic,
   PenTool,
+  PencilRuler,
   UserRound,
 } from 'lucide-react';
 import type { SubscriptionState } from '../types';
@@ -14,6 +15,7 @@ import { getRemainingChecks, getUsagePercent } from '../utils/quota';
 
 export type WorkspaceTab =
   | 'library'
+  | 'solving'
   | 'studio'
   | 'speaking'
   | 'upload'
@@ -36,6 +38,7 @@ const NAV_ITEMS: ReadonlyArray<{
   icon: typeof BookOpen;
 }> = [
   { id: 'library', label: 'Shared Library', icon: BookOpen },
+  { id: 'solving', label: 'Solving', icon: PencilRuler },
   { id: 'studio', label: 'Paper Studio', icon: PenTool },
   { id: 'speaking', label: 'Speaking Lab', icon: Mic },
   { id: 'upload', label: 'Upload PDF', icon: FileUp },
@@ -157,7 +160,9 @@ export function Sidebar({
                 onClick={() => onSelectTab('billing')}
                 className="font-medium text-blue-800 hover:underline whitespace-nowrap shrink-0"
               >
-                Manage plan
+                {subscription.planId === 'pro_20'
+                  ? 'Manage plan'
+                  : 'Upgrade ($20/mo)'}
               </button>
             </div>
           </div>
@@ -248,22 +253,24 @@ export function Sidebar({
         </div>
         <nav
           aria-label="Mobile workspace tabs"
-          className="mt-2 grid grid-cols-6 gap-1"
+          className="mt-2 grid grid-cols-7 gap-0.5"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             const mobileLabel =
               item.id === 'library'
                 ? 'Library'
-                : item.id === 'studio'
-                  ? 'Studio'
-                  : item.id === 'speaking'
-                    ? 'Speak'
-                    : item.id === 'upload'
-                      ? 'Upload'
-                      : item.id === 'profile'
-                        ? 'Channel'
-                        : 'Billing';
+                : item.id === 'solving'
+                  ? 'Solving'
+                  : item.id === 'studio'
+                    ? 'Studio'
+                    : item.id === 'speaking'
+                      ? 'Speak'
+                      : item.id === 'upload'
+                        ? 'Upload'
+                        : item.id === 'profile'
+                          ? 'Channel'
+                          : 'Plan';
             return (
               <button
                 key={item.id}
@@ -271,7 +278,7 @@ export function Sidebar({
                 onClick={() => handleNavClick(item.id)}
                 aria-current={isActive ? 'page' : undefined}
                 aria-label={item.label}
-                className={`px-1 py-1.5 text-[11px] font-medium rounded-md text-center transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-0.5 py-1.5 text-[10.5px] font-medium rounded-md text-center transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'

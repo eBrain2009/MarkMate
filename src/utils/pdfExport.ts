@@ -87,12 +87,19 @@ function wrapAsciiLines(text: string, maxChars: number): string[] {
 export async function buildAnnotatedPdfBytes(params: {
   paper: PastPaper;
   rasterizeFallback?: (url: string) => Promise<string>;
+  documentKind?: 'annotated' | 'solved';
 }): Promise<Uint8Array> {
-  const { paper, rasterizeFallback } = params;
+  const { paper, rasterizeFallback, documentKind = 'annotated' } = params;
   const pdfDoc = await PDFDocument.create();
 
-  pdfDoc.setTitle(toWinAnsiSafeText(`${paper.title} - MarkMate Annotated`));
-  pdfDoc.setAuthor('MarkMate AI Examiner');
+  pdfDoc.setTitle(
+    toWinAnsiSafeText(
+      `${paper.title} - MarkMate ${documentKind === 'solved' ? 'Solved' : 'Annotated'}`
+    )
+  );
+  pdfDoc.setAuthor(
+    documentKind === 'solved' ? 'MarkMate Worksheet Studio' : 'MarkMate AI Examiner'
+  );
   pdfDoc.setSubject(toWinAnsiSafeText(`${paper.board} ${paper.paperCode}`));
 
   const sortedPages = [...paper.pages].sort(

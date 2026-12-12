@@ -16,20 +16,27 @@ import type {
 } from './src/types.ts';
 import { verifyFirebaseIdToken } from './src/server/authVerify.ts';
 import {
-  confirmDodoSession,
+  confirmDodoPayment,
+  createDodoCustomerPortal,
   createDodoProCheckout,
   getDodoStatus,
   handleDodoWebhookRaw,
+  reconcileDodoProForUser,
 } from './src/server/dodoService.ts';
+import { resolveSafeReturnOrigin } from './src/utils/dodoValidation.ts';
+import { createGeminiClient } from './src/server/geminiService.ts';
 import {
   annotatePaperPageBatch,
-  createGeminiClient,
   evaluateEnglishSpeakingExam,
   prepareEnglishSpeakingScript,
   runExaminerCheckWithWebSearch,
   searchPaperMarkScheme,
-} from './src/server/geminiService.ts';
+} from './src/server/openrouterService.ts';
 import { loadStore, saveStore } from './src/server/store.ts';
+import {
+  classifySafeApiError,
+  normalizeOpenRouterModel,
+} from './src/utils/openrouter.ts';
 import { EXAM_BOARDS, normalizePaperCode } from './src/utils/papers.ts';
 import {
   canRunPaperCheck,
@@ -62,6 +69,20 @@ function isValidImageUrl(url: unknown): url is string {
   );
 }
 
+/**
+ * Nginx proxy_intercept_errors intercepts 403, 502, 503, and 504 and replaces
+ * API JSON bodies with HTTP 200 HTML error/warmup pages. Always return safe
+ * JSON status codes (400, 429, 500) from /api/* routes.
+ */
+function toSafeApiError(
+  err: unknown,
+  fallback: string
+): { status: number; message: string } {
+  const errSummary = err instanceof Error ? err.message : fallback;
+  console.error('[MarkMate API Error]', errSummary);
+  return classifySafeApiError(err, fallback);
+}
+
 async function startServer() {
   const app = express();
 
@@ -91,7 +112,11 @@ async function startServer() {
   app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({
+      ok: true,
+      aiProvider: 'openrouter',
+      aiModel: normalizeOpenRouterModel(process.env.OPENROUTER_MODEL),
+    });
   });
 
   app.get('/api/bootstrap', (_req, res) => {
@@ -109,59 +134,134 @@ async function startServer() {
 
   app.post('/api/payments/dodo/checkout', async (req, res) => {
     const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
-    if (!verifiedUser) {
+    if (!verifiedUser || !verifiedUser.emailVerified) {
       res.status(401).json({
-        error: 'Please sign in with Firebase before starting checkout.',
+        error:
+          'Please sign in with a verified MarkMate account before starting checkout.',
       });
       return;
     }
 
-    const originHeader =
-      req.headers.origin ||
-      (req.headers.host ? `${req.protocol}://${req.headers.host}` : '');
-    const baseUrl =
-      process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
-        ? process.env.APP_URL
-        : originHeader || 'http://localhost:3000';
+    const baseUrl = resolveSafeReturnOrigin({
+      originHeader:
+        typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      protocol: req.protocol,
+      host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+      envAppUrl: process.env.APP_URL,
+    });
 
     try {
-      const returnUrl = `${baseUrl.replace(/\/$/, '')}/?dodo_status=success`;
+      const returnUrl = `${baseUrl}/?dodo_status=success`;
+      const cancelUrl = `${baseUrl}/?dodo_status=cancelled`;
       const result = await createDodoProCheckout({
         uid: verifiedUser.uid,
         email: verifiedUser.email,
         name: verifiedUser.displayName,
         returnUrl,
+        cancelUrl,
       });
       res.json(result);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Could not create Dodo checkout.';
-      const status = message.includes('not configured') ? 400 : 502;
+      const { status, message } = toSafeApiError(
+        err,
+        'Could not create Dodo checkout.'
+      );
       res.status(status).json({ error: message });
     }
   });
 
   app.post('/api/payments/dodo/confirm', async (req, res) => {
     const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
-    if (!verifiedUser) {
-      res.status(401).json({ error: 'Authentication required.' });
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({ error: 'Verified authentication required.' });
       return;
     }
+
     const sessionId =
       typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
-    if (!sessionId) {
-      res.status(400).json({ error: 'Missing Dodo checkout session ID.' });
+    const paymentId =
+      typeof req.body?.paymentId === 'string' ? req.body.paymentId.trim() : '';
+    const subscriptionId =
+      typeof req.body?.subscriptionId === 'string'
+        ? req.body.subscriptionId.trim()
+        : '';
+
+    if (!sessionId && !paymentId && !subscriptionId) {
+      res.status(400).json({
+        error:
+          'Missing Dodo checkout session, payment, or subscription identifier.',
+      });
       return;
     }
+
     try {
-      const confirmation = await confirmDodoSession(sessionId, verifiedUser.uid);
+      const confirmation = await confirmDodoPayment({
+        uid: verifiedUser.uid,
+        email: verifiedUser.email,
+        sessionId: sessionId || undefined,
+        paymentId: paymentId || undefined,
+        subscriptionId: subscriptionId || undefined,
+      });
       res.json(confirmation);
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Unable to verify Dodo payment session.';
-      res.status(502).json({ error: message });
+      const { status, message } = toSafeApiError(
+        err,
+        'Unable to verify Dodo payment session.'
+      );
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/payments/dodo/reconcile', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({ error: 'Verified authentication required.' });
+      return;
+    }
+
+    try {
+      const result = await reconcileDodoProForUser({
+        uid: verifiedUser.uid,
+        email: verifiedUser.email,
+      });
+      res.json(result);
+    } catch (err) {
+      const { status, message } = toSafeApiError(
+        err,
+        'Unable to check Dodo subscription status.'
+      );
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/payments/dodo/portal', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({ error: 'Verified authentication required.' });
+      return;
+    }
+
+    const baseUrl = resolveSafeReturnOrigin({
+      originHeader:
+        typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      protocol: req.protocol,
+      host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+      envAppUrl: process.env.APP_URL,
+    });
+
+    try {
+      const portal = await createDodoCustomerPortal({
+        uid: verifiedUser.uid,
+        email: verifiedUser.email,
+        returnUrl: `${baseUrl}/`,
+      });
+      res.json(portal);
+    } catch (err) {
+      const { status, message } = toSafeApiError(
+        err,
+        'Unable to open Dodo billing portal.'
+      );
+      res.status(status).json({ error: message });
     }
   });
 
@@ -224,14 +324,10 @@ async function startServer() {
       });
       res.json(result);
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Examiner check failed while querying Gemini API.';
-      const status =
-        message.includes('GEMINI_API_KEY') || message.includes('PERMISSION_DENIED')
-          ? 400
-          : 502;
+      const { status, message } = toSafeApiError(
+        err,
+        'Examiner check failed while querying OpenRouter AI.'
+      );
       res.status(status).json({ error: message });
     }
   });
@@ -292,14 +388,10 @@ async function startServer() {
       });
       res.json(result);
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Mark scheme search failed while querying Gemini API.';
-      const status =
-        message.includes('GEMINI_API_KEY') || message.includes('PERMISSION_DENIED')
-          ? 400
-          : 502;
+      const { status, message } = toSafeApiError(
+        err,
+        'Mark scheme search failed while querying OpenRouter AI.'
+      );
       res.status(status).json({ error: message });
     }
   });
@@ -381,19 +473,15 @@ async function startServer() {
       });
       res.json({ pageResults });
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Batch examiner annotation failed while querying Gemini API.';
-      const status =
-        message.includes('GEMINI_API_KEY') || message.includes('PERMISSION_DENIED')
-          ? 400
-          : 502;
+      const { status, message } = toSafeApiError(
+        err,
+        'Batch examiner annotation failed while querying OpenRouter AI.'
+      );
       res.status(status).json({ error: message });
     }
   });
 
-  // Prepare real English speaking script & rubric via Google Search grounding
+  // Prepare real English speaking script & rubric via OpenRouter web search
   app.post('/api/speaking/script', async (req, res) => {
     const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
     if (!verifiedUser || !verifiedUser.emailVerified) {
@@ -427,14 +515,10 @@ async function startServer() {
       });
       res.json({ script });
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Could not retrieve English speaking script from Gemini API.';
-      const status =
-        message.includes('GEMINI_API_KEY') || message.includes('PERMISSION_DENIED')
-          ? 400
-          : 502;
+      const { status, message } = toSafeApiError(
+        err,
+        'Could not retrieve English speaking script from OpenRouter AI.'
+      );
       res.status(status).json({ error: message });
     }
   });
@@ -477,16 +561,10 @@ async function startServer() {
       });
       res.json({ evaluation });
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Failed to evaluate speaking transcript.';
-      const status =
-        message.includes('GEMINI_API_KEY') ||
-        message.includes('No spoken candidate') ||
-        message.includes('PERMISSION_DENIED')
-          ? 400
-          : 502;
+      const { status, message } = toSafeApiError(
+        err,
+        'Failed to evaluate speaking transcript.'
+      );
       res.status(status).json({ error: message });
     }
   });
@@ -593,7 +671,7 @@ async function startServer() {
     const store = loadStore();
     const quotaGate = canRunPaperCheck(store.subscription);
     if (!quotaGate.allowed) {
-      res.status(403).json({ error: quotaGate.reason });
+      res.status(429).json({ error: quotaGate.reason });
       return;
     }
 
@@ -654,14 +732,10 @@ async function startServer() {
       saveStore(store);
       res.json({ paper, subscription: store.subscription });
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Examiner check failed while querying Gemini API.';
-      const status =
-        message.includes('GEMINI_API_KEY') || message.includes('PERMISSION_DENIED')
-          ? 400
-          : 502;
+      const { status, message } = toSafeApiError(
+        err,
+        'Examiner check failed while querying OpenRouter AI.'
+      );
       res.status(status).json({ error: message });
     }
   });
@@ -689,10 +763,18 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/subscription/plan', (req, res) => {
+  app.post('/api/subscription/plan', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({ error: 'Verified authentication required.' });
+      return;
+    }
     const planId = req.body?.planId as SubscriptionPlanId | undefined;
-    if (planId !== 'pro_20' && planId !== 'starter_free') {
-      res.status(400).json({ error: 'Invalid subscription plan ID.' });
+    if (planId !== 'starter_free') {
+      res.status(400).json({
+        error:
+          'Upgrading to MarkMate Pro requires verified Dodo Payments checkout.',
+      });
       return;
     }
     const store = loadStore();
@@ -720,12 +802,18 @@ async function startServer() {
         statusCode?: unknown;
         type?: unknown;
       };
-      const status =
+      const rawStatus =
         typeof errObj?.status === 'number'
           ? errObj.status
           : typeof errObj?.statusCode === 'number'
             ? errObj.statusCode
             : 500;
+      const status =
+        rawStatus === 403
+          ? 400
+          : rawStatus === 502 || rawStatus === 503 || rawStatus === 504
+            ? 500
+            : rawStatus;
       const message =
         status === 413 || errObj?.type === 'entity.too.large'
           ? 'Request payload exceeded the server size limit. Try fewer pages per batch.'
