@@ -46,6 +46,12 @@ export interface BatchPageAnnotationResult {
   pageScoreTotal: number;
 }
 
+export interface OpenRouterRuntimeEnv {
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_MODEL?: string;
+  APP_URL?: string;
+}
+
 class OpenRouterApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -55,21 +61,30 @@ class OpenRouterApiError extends Error {
   }
 }
 
-function getOpenRouterConfig(): {
+function getRuntimeEnv(env?: OpenRouterRuntimeEnv): OpenRouterRuntimeEnv {
+  if (env) return env;
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env;
+  }
+  return {};
+}
+
+function getOpenRouterConfig(env?: OpenRouterRuntimeEnv): {
   apiKey: string;
   model: string;
   referer: string;
 } {
-  const apiKey = sanitizeSecretValue(process.env.OPENROUTER_API_KEY);
+  const resolved = getRuntimeEnv(env);
+  const apiKey = sanitizeSecretValue(resolved.OPENROUTER_API_KEY);
   if (!apiKey || apiKey === 'MY_OPENROUTER_API_KEY') {
     throw new OpenRouterApiError(
       400,
       'OPENROUTER_API_KEY is missing. Add your OpenRouter API key in Settings > Secrets to run Meta Muse Ember 1.1 examiner checks.'
     );
   }
-  const model = normalizeOpenRouterModel(process.env.OPENROUTER_MODEL);
+  const model = normalizeOpenRouterModel(resolved.OPENROUTER_MODEL);
   const referer =
-    sanitizeSecretValue(process.env.APP_URL) || 'https://markmate.app';
+    sanitizeSecretValue(resolved.APP_URL) || 'https://markmate.app';
   return { apiKey, model, referer };
 }
 
@@ -149,8 +164,9 @@ async function callOpenRouterRaw(params: {
   responseFormat?: Record<string, unknown>;
   reasoningEffort?: 'low' | 'medium';
   maxTokens?: number;
+  env?: OpenRouterRuntimeEnv;
 }): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
-  const { apiKey, model, referer } = getOpenRouterConfig();
+  const { apiKey, model, referer } = getOpenRouterConfig(params.env);
 
   const body: Record<string, unknown> = {
     model,
@@ -221,12 +237,14 @@ async function callOpenRouterRaw(params: {
 async function callOpenRouterWebSearch(params: {
   content: string | OpenRouterContentPart[];
   textOnlyFallbackPrompt: string;
+  env?: OpenRouterRuntimeEnv;
 }): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
   try {
     return await callOpenRouterRaw({
       messages: [{ role: 'user', content: params.content }],
       useWebSearch: true,
       reasoningEffort: 'low',
+      env: params.env,
     });
   } catch (err) {
     if (err instanceof OpenRouterApiError && err.status === 401) {
@@ -241,6 +259,7 @@ async function callOpenRouterWebSearch(params: {
         messages: [{ role: 'user', content: params.content }],
         useWebSearch: false,
         reasoningEffort: 'low',
+        env: params.env,
       });
     } catch (secondErr) {
       if (
@@ -251,6 +270,7 @@ async function callOpenRouterWebSearch(params: {
           messages: [{ role: 'user', content: params.textOnlyFallbackPrompt }],
           useWebSearch: true,
           reasoningEffort: 'low',
+          env: params.env,
         });
       }
       throw secondErr;
@@ -267,11 +287,13 @@ async function callOpenRouterStructuredJson<T>(params: {
   schema: Record<string, unknown>;
   context: string;
   reasoningEffort?: 'low' | 'medium';
+  env?: OpenRouterRuntimeEnv;
 }): Promise<T> {
   try {
     const res = await callOpenRouterRaw({
       messages: params.messages,
       reasoningEffort: params.reasoningEffort ?? 'low',
+      env: params.env,
       responseFormat: {
         type: 'json_schema',
         json_schema: {
@@ -297,6 +319,7 @@ async function callOpenRouterStructuredJson<T>(params: {
           },
         ],
         reasoningEffort: params.reasoningEffort ?? 'low',
+        env: params.env,
         responseFormat: { type: 'json_object' },
       });
       return parseOpenRouterJson<T>(res.text, params.context);
@@ -462,6 +485,7 @@ export async function runExaminerCheckWithWebSearch(params: {
   pageNumber: number;
   pageImageDataUrl: string;
   focusNote?: string;
+  env?: OpenRouterRuntimeEnv;
 }): Promise<ExaminerCheckResult> {
   const query = buildMarkSchemeQuery(params.paper, params.pageNumber);
 
@@ -488,6 +512,7 @@ export async function runExaminerCheckWithWebSearch(params: {
   const searchRes = await callOpenRouterWebSearch({
     content: searchContent,
     textOnlyFallbackPrompt: searchPrompt,
+    env: params.env,
   });
 
   const markSchemeSummary =
@@ -525,6 +550,7 @@ export async function runExaminerCheckWithWebSearch(params: {
     schema: SINGLE_PAGE_ANNOTATION_SCHEMA,
     context: 'generating examiner annotations',
     reasoningEffort: 'medium',
+    env: params.env,
   });
 
   const annotations = sanitizeAnnotations(parsed.annotations ?? []);
@@ -556,6 +582,7 @@ export async function searchPaperMarkScheme(params: {
   paper: PastPaper;
   sampleImages?: string[];
   focusNote?: string;
+  env?: OpenRouterRuntimeEnv;
 }): Promise<{
   markSchemeSummary: string;
   markSchemeSources: MarkingSchemeSource[];
@@ -585,6 +612,7 @@ export async function searchPaperMarkScheme(params: {
   const searchRes = await callOpenRouterWebSearch({
     content: searchContent,
     textOnlyFallbackPrompt: searchPrompt,
+    env: params.env,
   });
 
   const markSchemeSummary =
@@ -602,6 +630,7 @@ export async function annotatePaperPageBatch(params: {
   markSchemeSummary: string;
   pages: Array<{ pageNumber: number; pageImageDataUrl: string }>;
   focusNote?: string;
+  env?: OpenRouterRuntimeEnv;
 }): Promise<BatchPageAnnotationResult[]> {
   if (params.pages.length === 0) return [];
 
@@ -658,6 +687,7 @@ export async function annotatePaperPageBatch(params: {
     schema: BATCH_ANNOTATION_SCHEMA,
     context: 'annotating page batch',
     reasoningEffort: 'low',
+    env: params.env,
   });
 
   const resultMap = new Map<
@@ -704,6 +734,7 @@ export async function prepareEnglishSpeakingScript(params: {
   examBoardId: SpeakingExamBoardId;
   topicHint?: string;
   customScriptText?: string;
+  env?: OpenRouterRuntimeEnv;
 }): Promise<SpeakingExamScript> {
   const preset = getSpeakingPreset(params.examBoardId);
   const cleanTopic = (params.topicHint ?? '').trim().slice(0, 140);
@@ -727,6 +758,7 @@ export async function prepareEnglishSpeakingScript(params: {
   const grounded = await callOpenRouterWebSearch({
     content: searchPrompt,
     textOnlyFallbackPrompt: searchPrompt,
+    env: params.env,
   });
 
   const structurePrompt = [
@@ -750,6 +782,7 @@ export async function prepareEnglishSpeakingScript(params: {
     schema: SPEAKING_SCRIPT_SCHEMA,
     context: 'formatting speaking script',
     reasoningEffort: 'low',
+    env: params.env,
   });
 
   const part1Warmup = (Array.isArray(parsed.part1Warmup) ? parsed.part1Warmup : [])
@@ -813,6 +846,7 @@ export async function evaluateEnglishSpeakingExam(params: {
   script: SpeakingExamScript;
   transcript: SpeakingTranscriptTurn[];
   durationSeconds: number;
+  env?: OpenRouterRuntimeEnv;
 }): Promise<SpeakingEvaluationResult> {
   const candidateTurns = params.transcript.filter(
     (t) => t.speaker === 'candidate' && t.text.trim().length > 0
@@ -861,6 +895,7 @@ export async function evaluateEnglishSpeakingExam(params: {
     schema: SPEAKING_EVALUATION_SCHEMA,
     context: 'evaluating speaking exam',
     reasoningEffort: 'medium',
+    env: params.env,
   });
 
   return sanitizeSpeakingEvaluation(parsed, params.script.rubricCriteria);
