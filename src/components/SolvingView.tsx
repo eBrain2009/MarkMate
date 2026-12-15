@@ -8,6 +8,7 @@ import {
   FilePlus2,
   FileText,
   FolderOpen,
+  GripHorizontal,
   Loader2,
   LogIn,
   Minimize2,
@@ -68,6 +69,7 @@ import {
   SOLVE_COLORS,
   STROKE_PRESETS,
   undoPageHistory,
+  wrapSolveTextLines,
   type NormPoint,
   type PageEditHistory,
   type PageGuidePattern,
@@ -135,6 +137,7 @@ interface EditingTextState {
   id: string;
   x: number;
   y: number;
+  width?: number;
   color: string;
   fontSize: number;
   fontFamily: SolveFontFamily;
@@ -143,6 +146,26 @@ interface EditingTextState {
   boxStyle: SolveTextBoxStyle;
   value: string;
   isNew: boolean;
+}
+
+let sharedMeasureCanvas: HTMLCanvasElement | null = null;
+
+function createNormTextMeasurer(
+  fontSize: number,
+  fontFamily?: SolveFontFamily,
+  fontWeight?: SolveTextWeight,
+  fontStyle?: SolveTextStyle
+): ((sample: string) => number) | undefined {
+  if (typeof document === 'undefined') return undefined;
+  if (!sharedMeasureCanvas) {
+    sharedMeasureCanvas = document.createElement('canvas');
+  }
+  const ctx = sharedMeasureCanvas.getContext('2d');
+  if (!ctx) return undefined;
+  const weightNum = fontWeight === 'normal' ? '500' : '700';
+  const stylePrefix = fontStyle === 'italic' ? 'italic ' : '';
+  ctx.font = `${stylePrefix}${weightNum} ${fontSize}px ${resolveSolveFontCss(fontFamily)}`;
+  return (sample: string) => ctx.measureText(sample).width;
 }
 
 function makeElementId(prefix: string): string {
@@ -266,11 +289,34 @@ function renderSingleSvgElement(
       if (editingTextId === el.id) {
         return null;
       }
-      const lines = el.text.split('\n');
       const boxStyle = el.boxStyle ?? 'plain';
+      const padX = boxStyle === 'plain' ? 4 : 10;
+      const wrapLimit = el.width
+        ? Math.max(48, el.width - padX * 2)
+        : Math.max(120, NORM_SPACE_WIDTH - el.x - 16);
+      const measurer = createNormTextMeasurer(
+        el.fontSize,
+        el.fontFamily,
+        el.fontWeight,
+        el.fontStyle
+      );
+      const lines = wrapSolveTextLines(
+        el.text,
+        wrapLimit,
+        el.fontSize,
+        el.fontFamily,
+        el.fontWeight,
+        measurer
+      );
       const card =
         boxStyle === 'card' || boxStyle === 'tinted'
-          ? getTextCardRect(el)
+          ? getTextCardRect(
+              {
+                ...el,
+                text: lines.join('\n'),
+              },
+              measurer
+            )
           : null;
       const fontFamilyCss = resolveSolveFontCss(el.fontFamily);
       const fontWeight = el.fontWeight === 'normal' ? 500 : 700;
@@ -287,13 +333,15 @@ function renderSingleSvgElement(
               rx={8}
               fill={
                 boxStyle === 'card'
-                  ? 'rgba(255, 255, 255, 0.96)'
-                  : hexToRgba(el.color, 0.12)
+                  ? 'none'
+                  : hexToRgba(el.color, 0.08)
               }
               stroke={
-                boxStyle === 'card' ? '#cbd5e1' : hexToRgba(el.color, 0.45)
+                boxStyle === 'card'
+                  ? 'rgba(100, 116, 139, 0.65)'
+                  : hexToRgba(el.color, 0.36)
               }
-              strokeWidth={1.6}
+              strokeWidth={1.4}
             />
           )}
           <text
@@ -421,6 +469,7 @@ export function SolvingView({
   // Selected / inline-text state (live drawing & erasing run outside React state!)
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState<EditingTextState | null>(null);
+  const [svgPixelWidth, setSvgPixelWidth] = useState<number>(720);
 
   // Upload / export / cloud-save state
   const [isDragOver, setIsDragOver] = useState(false);
@@ -451,6 +500,8 @@ export function SolvingView({
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const eraserCursorRef = useRef<HTMLDivElement | null>(null);
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
+  const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textControlDraggingRef = useRef(false);
   const movingGroupRef = useRef<SVGGElement | null>(null);
 
   const liveGestureRef = useRef<LiveGesture | null>(null);
@@ -849,13 +900,21 @@ export function SolvingView({
 
   useEffect(() => {
     const svg = svgRef.current;
-    if (!svg || typeof ResizeObserver === 'undefined') return;
+    if (!svg) return;
+    const syncWidth = () => {
+      if (svg.clientWidth > 0) {
+        setSvgPixelWidth(svg.clientWidth);
+      }
+    };
+    syncWidth();
+    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       cachedRectRef.current = null;
+      syncWidth();
     });
     observer.observe(svg);
     return () => observer.disconnect();
-  }, [currentPage?.pageNumber, isFullscreen]);
+  }, [currentPage?.pageNumber, isFullscreen, zoomSetting, stageSize.width]);
 
   useEffect(() => {
     if (activeTool !== 'eraser') {
@@ -1012,6 +1071,7 @@ export function SolvingView({
       boxStyle: editingText.boxStyle,
       x: editingText.x,
       y: editingText.y,
+      ...(editingText.width ? { width: editingText.width } : {}),
       text: editingText.value.replace(/\s+$/, ''),
     };
 
@@ -1099,6 +1159,7 @@ export function SolvingView({
       id: hit.id,
       x: hit.x,
       y: hit.y,
+      width: hit.width,
       color: hit.color,
       fontSize: hit.fontSize,
       fontFamily: hit.fontFamily ?? 'sans',
@@ -1309,8 +1370,9 @@ export function SolvingView({
         }
         setEditingText({
           id: makeElementId('txt'),
-          x: Math.min(NORM_SPACE_WIDTH - 210, pt.x),
-          y: Math.min(state.normHeight - 64, pt.y),
+          x: Math.max(12, Math.min(NORM_SPACE_WIDTH - 96, pt.x)),
+          y: Math.max(12, Math.min(state.normHeight - 40, pt.y)),
+          width: undefined,
           color: state.activeColor,
           fontSize: state.textFormatting.fontSize,
           fontFamily: state.textFormatting.fontFamily,
@@ -2019,10 +2081,140 @@ export function SolvingView({
     };
   }, [zoomSetting, currentPage, stageSize, isFullscreen]);
 
-  // Approximate visual pixel font scaling inside inline <textarea> relative to rendered sheet
-  const liveScale = svgRef.current
-    ? svgRef.current.clientWidth / NORM_SPACE_WIDTH
-    : 0.72;
+  // Exact visual pixel font scaling inside inline <textarea> relative to rendered sheet
+  const liveScale = svgPixelWidth / NORM_SPACE_WIDTH;
+
+  // Auto-size inline text box cleanly to content width/height without clipping or scrollbars
+  useLayoutEffect(() => {
+    const ta = textAreaRef.current;
+    if (!ta || !editingText) return;
+
+    const pxFontSize = Math.max(8, editingText.fontSize * liveScale);
+    const padX =
+      editingText.boxStyle === 'plain' ? 4 * liveScale : 10 * liveScale;
+    const maxAvailPx = Math.max(
+      96,
+      (NORM_SPACE_WIDTH - editingText.x - 16) * liveScale
+    );
+
+    let targetWidthPx: number;
+    if (editingText.width) {
+      targetWidthPx = Math.min(
+        maxAvailPx,
+        Math.max(80, editingText.width * liveScale)
+      );
+    } else {
+      if (!measureCanvasRef.current) {
+        measureCanvasRef.current = document.createElement('canvas');
+      }
+      const ctx = measureCanvasRef.current.getContext('2d');
+      const weightNum = editingText.fontWeight === 'normal' ? '500' : '700';
+      const stylePrefix = editingText.fontStyle === 'italic' ? 'italic ' : '';
+      let maxLinePx = Math.max(88, pxFontSize * 4.5);
+
+      if (ctx) {
+        ctx.font = `${stylePrefix}${weightNum} ${pxFontSize}px ${resolveSolveFontCss(editingText.fontFamily)}`;
+        const lines = (editingText.value || 'Type...').split('\n');
+        for (const line of lines) {
+          const w = ctx.measureText(line || ' ').width;
+          if (w > maxLinePx) maxLinePx = w;
+        }
+      }
+      targetWidthPx = Math.min(
+        maxAvailPx,
+        Math.max(88, Math.ceil(maxLinePx + padX * 2 + 18))
+      );
+    }
+
+    ta.style.width = `${Math.round(targetWidthPx)}px`;
+    ta.style.height = 'auto';
+    const minH = Math.ceil(
+      pxFontSize * 1.32 +
+        (editingText.boxStyle === 'plain' ? 4 * liveScale : 14 * liveScale)
+    );
+    ta.style.height = `${Math.max(minH, ta.scrollHeight)}px`;
+  }, [
+    editingText?.id,
+    editingText?.value,
+    editingText?.fontSize,
+    editingText?.fontFamily,
+    editingText?.fontWeight,
+    editingText?.fontStyle,
+    editingText?.boxStyle,
+    editingText?.x,
+    editingText?.width,
+    liveScale,
+  ]);
+
+  function startTextControlDrag(
+    kind: 'move' | 'width' | 'scale',
+    e: React.PointerEvent<HTMLElement>
+  ) {
+    if (!editingText) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = getCachedSvgRect(true);
+    if (!rect) return;
+    const scaleX = rect.width / NORM_SPACE_WIDTH;
+    const scaleY = rect.height / normHeight;
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const startX = editingText.x;
+    const startY = editingText.y;
+    const startFontSize = editingText.fontSize;
+    const currentBoxPxWidth =
+      textAreaRef.current?.getBoundingClientRect().width ?? 180;
+    const startWidthNorm =
+      editingText.width ?? Math.max(90, currentBoxPxWidth / Math.max(0.1, scaleX));
+
+    textControlDraggingRef.current = true;
+
+    const onMove = (moveEvt: PointerEvent) => {
+      const dxNorm = (moveEvt.clientX - startClientX) / Math.max(0.1, scaleX);
+      const dyNorm = (moveEvt.clientY - startClientY) / Math.max(0.1, scaleY);
+
+      if (kind === 'move') {
+        const nextX = Math.max(
+          8,
+          Math.min(NORM_SPACE_WIDTH - 80, Math.round(startX + dxNorm))
+        );
+        const nextY = Math.max(
+          8,
+          Math.min(normHeight - 32, Math.round(startY + dyNorm))
+        );
+        setEditingText((prev) =>
+          prev ? { ...prev, x: nextX, y: nextY } : prev
+        );
+      } else if (kind === 'width') {
+        const maxW = Math.max(96, NORM_SPACE_WIDTH - startX - 12);
+        const nextW = Math.max(
+          88,
+          Math.min(maxW, Math.round(startWidthNorm + dxNorm))
+        );
+        setEditingText((prev) => (prev ? { ...prev, width: nextW } : prev));
+      } else {
+        const delta = Math.abs(dyNorm) > Math.abs(dxNorm) ? dyNorm : dxNorm * 0.45;
+        const nextSize = clampFontSize(startFontSize + delta * 0.25);
+        setTextFormatting((prev) => ({ ...prev, fontSize: nextSize }));
+        setEditingText((prev) =>
+          prev ? { ...prev, fontSize: nextSize } : prev
+        );
+      }
+    };
+
+    const onUp = () => {
+      textControlDraggingRef.current = false;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      textAreaRef.current?.focus();
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
 
   return (
     <section
@@ -2672,92 +2864,180 @@ export function SolvingView({
                     className="pointer-events-none absolute left-0 top-0 z-10 hidden rounded-full border border-dashed border-red-600/80 bg-red-500/10 will-change-transform"
                   />
 
-                  {/* Active Inline Text / Equation Box Editor (minimal & transparent by default) */}
-                  {editingText && (
+                  {/* Active Inline Text / Equation Box Editor (transparent & auto-sized) */}
+                  {editingText && (() => {
+                    const edPadX = editingText.boxStyle === 'plain' ? 4 : 10;
+                    const edPadY = editingText.boxStyle === 'plain' ? 2 : 7;
+                    const boxLeftNorm = Math.max(0, editingText.x - edPadX);
+                    const boxTopNorm = Math.max(0, editingText.y - edPadY);
+                    return (
                     <div
+                      data-text-editor-root="true"
                       className="absolute z-20"
                       style={{
-                        left: `${(editingText.x / NORM_SPACE_WIDTH) * 100}%`,
-                        top: `${(editingText.y / normHeight) * 100}%`,
-                        maxWidth: 'calc(100% - 16px)',
+                        left: `${(boxLeftNorm / NORM_SPACE_WIDTH) * 100}%`,
+                        top: `${(boxTopNorm / normHeight) * 100}%`,
+                        maxWidth: `calc(${((NORM_SPACE_WIDTH - boxLeftNorm - 12) / NORM_SPACE_WIDTH) * 100}%)`,
                       }}
                     >
-                      <button
-                        type="button"
+                      {/* Compact floating micro-bar (Move, A-, size, A+, Done) */}
+                      <div
+                        data-text-control="true"
                         onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => commitActiveTextEditor()}
-                        className="absolute bottom-full left-0 mb-1 rounded bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-white shadow-xs hover:bg-slate-800"
-                      >
-                        Done
-                      </button>
-                      <textarea
-                        ref={textAreaRef}
-                        value={editingText.value}
-                        onChange={(e) =>
-                          setEditingText({
-                            ...editingText,
-                            value: e.target.value,
-                          })
-                        }
-                        onKeyDown={(e) => {
-                          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                            e.preventDefault();
-                            commitActiveTextEditor();
-                          }
-                        }}
-                        onBlur={(e) => {
-                          // Keep editor open if user clicked into the right formatting dock
-                          const nextTarget = e.relatedTarget as HTMLElement | null;
-                          if (
-                            nextTarget &&
-                            nextTarget.closest('[role="toolbar"]')
-                          ) {
-                            return;
-                          }
-                          commitActiveTextEditor();
-                        }}
-                        placeholder="Type..."
-                        rows={Math.max(1, editingText.value.split('\n').length)}
-                        cols={Math.max(
-                          12,
-                          Math.min(
-                            46,
-                            editingText.value
-                              .split('\n')
-                              .reduce((m, l) => Math.max(m, l.length + 2), 12)
-                          )
-                        )}
-                        className={`resize-none overflow-hidden focus:outline-none placeholder:text-slate-400/70 placeholder:font-normal ${
-                          editingText.boxStyle === 'plain'
-                            ? 'rounded-xs border border-dashed border-slate-400/75 focus:border-blue-700/75 bg-transparent px-1 py-0'
-                            : editingText.boxStyle === 'card'
-                              ? 'rounded-lg border border-slate-300 px-2.5 py-1.5 shadow-xs'
-                              : 'rounded-lg border px-2.5 py-1.5'
+                        className={`absolute left-0 flex items-center gap-0.5 rounded-md bg-slate-900/90 px-1 py-0.5 text-[11px] font-medium text-white shadow-sm backdrop-blur-xs whitespace-nowrap ${
+                          editingText.y < 60
+                            ? 'top-full mt-1.5'
+                            : 'bottom-full mb-1.5'
                         }`}
-                        style={{
-                          color: editingText.color,
-                          fontFamily: resolveSolveFontCss(
-                            editingText.fontFamily
-                          ),
-                          fontSize: `${Math.max(12, Math.round(editingText.fontSize * liveScale))}px`,
-                          fontWeight:
-                            editingText.fontWeight === 'normal' ? 500 : 700,
-                          fontStyle: editingText.fontStyle,
-                          lineHeight: 1.28,
-                          backgroundColor:
-                            editingText.boxStyle === 'card'
-                              ? 'rgba(255, 255, 255, 0.96)'
-                              : editingText.boxStyle === 'tinted'
-                                ? hexToRgba(editingText.color, 0.12)
+                      >
+                        <button
+                          type="button"
+                          aria-label="Drag text box"
+                          title="Drag to move text box"
+                          onPointerDown={(e) => startTextControlDrag('move', e)}
+                          className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-300 hover:bg-slate-800 hover:text-white cursor-grab active:cursor-grabbing"
+                        >
+                          <GripHorizontal
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
+                        </button>
+                        <span
+                          aria-hidden="true"
+                          className="mx-0.5 h-3 w-px bg-slate-700"
+                        />
+                        <button
+                          type="button"
+                          aria-label="Smaller text"
+                          onClick={() =>
+                            handleChangeTextFormatting({
+                              fontSize: editingText.fontSize - 2,
+                            })
+                          }
+                          className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
+                        >
+                          A-
+                        </button>
+                        <span className="px-1 font-mono text-[10px] tabular-nums text-slate-300">
+                          {editingText.fontSize}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Larger text"
+                          onClick={() =>
+                            handleChangeTextFormatting({
+                              fontSize: editingText.fontSize + 2,
+                            })
+                          }
+                          className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-800 hover:text-white"
+                        >
+                          A+
+                        </button>
+                        <span
+                          aria-hidden="true"
+                          className="mx-0.5 h-3 w-px bg-slate-700"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => commitActiveTextEditor()}
+                          className="rounded bg-blue-700 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-blue-600"
+                        >
+                          Done
+                        </button>
+                      </div>
+
+                      <div className="relative inline-block">
+                        <textarea
+                          ref={textAreaRef}
+                          aria-label="Answer text input"
+                          value={editingText.value}
+                          onChange={(e) =>
+                            setEditingText({
+                              ...editingText,
+                              value: e.target.value,
+                            })
+                          }
+                          onKeyDown={(e) => {
+                            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                              e.preventDefault();
+                              commitActiveTextEditor();
+                            }
+                          }}
+                          onBlur={(e) => {
+                            if (textControlDraggingRef.current) return;
+                            const nextTarget =
+                              e.relatedTarget as HTMLElement | null;
+                            if (
+                              nextTarget &&
+                              (nextTarget.closest('[role="toolbar"]') ||
+                                nextTarget.closest(
+                                  '[data-text-editor-root="true"]'
+                                ))
+                            ) {
+                              return;
+                            }
+                            commitActiveTextEditor();
+                          }}
+                          placeholder="Type..."
+                          className={`block resize-none overflow-hidden focus:outline-none placeholder:text-slate-400/70 placeholder:font-normal ${
+                            editingText.boxStyle === 'plain'
+                              ? 'rounded-xs border border-dashed border-blue-700/50'
+                              : 'rounded-lg border'
+                          }`}
+                          style={{
+                            color: editingText.color,
+                            fontFamily: resolveSolveFontCss(
+                              editingText.fontFamily
+                            ),
+                            fontSize: `${Math.max(8, editingText.fontSize * liveScale)}px`,
+                            fontWeight:
+                              editingText.fontWeight === 'normal' ? 500 : 700,
+                            fontStyle: editingText.fontStyle,
+                            lineHeight: 1.28,
+                            padding:
+                              editingText.boxStyle === 'plain'
+                                ? `${Math.max(1, Math.round(2 * liveScale))}px ${Math.max(2, Math.round(4 * liveScale))}px`
+                                : `${Math.max(3, Math.round(7 * liveScale))}px ${Math.max(5, Math.round(10 * liveScale))}px`,
+                            backgroundColor:
+                              editingText.boxStyle === 'tinted'
+                                ? hexToRgba(editingText.color, 0.08)
                                 : 'transparent',
-                          borderColor:
-                            editingText.boxStyle === 'tinted'
-                              ? hexToRgba(editingText.color, 0.45)
-                              : undefined,
-                        }}
-                      />
+                            borderColor:
+                              editingText.boxStyle === 'card'
+                                ? 'rgba(100, 116, 139, 0.65)'
+                                : editingText.boxStyle === 'tinted'
+                                  ? hexToRgba(editingText.color, 0.36)
+                                  : undefined,
+                          }}
+                        />
+
+                        {/* Right-edge horizontal resize handle (wrap/widen box) */}
+                        <button
+                          type="button"
+                          aria-label="Resize text box width"
+                          title="Drag horizontally to resize text width"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onPointerDown={(e) =>
+                            startTextControlDrag('width', e)
+                          }
+                          className="absolute -right-1.5 top-1/2 -translate-y-1/2 h-5 w-2.5 rounded-full border border-white bg-blue-700 shadow-xs hover:bg-blue-800 cursor-ew-resize"
+                        />
+
+                        {/* Bottom-right diagonal handle (scale font size) */}
+                        <button
+                          type="button"
+                          aria-label="Scale text size"
+                          title="Drag to resize font"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onPointerDown={(e) =>
+                            startTextControlDrag('scale', e)
+                          }
+                          className="absolute -bottom-1.5 -right-1.5 h-3 w-3 rounded-xs border border-white bg-blue-700 shadow-xs hover:bg-blue-800 cursor-nwse-resize"
+                        />
+                      </div>
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               )}
             </div>

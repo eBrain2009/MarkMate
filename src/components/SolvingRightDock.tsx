@@ -759,6 +759,7 @@ export function SolvingRightDock({
                   key={opt.id}
                   type="button"
                   aria-pressed={selected}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() =>
                     onChangeTextFormatting({
                       boxStyle: opt.id as SolveTextBoxStyle,
@@ -770,7 +771,7 @@ export function SolvingRightDock({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {opt.id === 'card' ? 'Card' : opt.label}
+                  {opt.label}
                 </button>
               );
             })}

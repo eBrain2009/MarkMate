@@ -242,3 +242,79 @@ test('Cloudflare edge returns 404 JSON for unknown /api routes', async () => {
   const data = (await res.json()) as { error: string };
   assert.equal(data.error, 'API endpoint not found.');
 });
+
+test('Cloudflare edge falls back to free Meta Muse Ember 1.1 inference if web plugin returns 402', async () => {
+  const originalFetch = globalThis.fetch;
+  let openrouterCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_123',
+              email: 'student@example.com',
+              emailVerified: true,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('openrouter.ai/api/v1/chat/completions')) {
+      openrouterCalls += 1;
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        plugins?: unknown[];
+      };
+      if (Array.isArray(body.plugins) && body.plugins.length > 0) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Insufficient credits for web plugin' } }),
+          { status: 402 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: 'Fallback marking scheme guidance without paid web plugin.',
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const req = new Request(
+      'https://markmate.pages.dev/api/examiner/mark-scheme',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          paper: {
+            board: 'Cambridge CAIE',
+            subject: 'Mathematics',
+            paperCode: '9709/12',
+            session: 'May/June 2024',
+            level: 'A-Level',
+          },
+        }),
+      }
+    );
+    const res = await handleEdgeApiRequest(req, TEST_ENV, 'firebase-key');
+    assert.equal(res.status, 200);
+    assert.equal(openrouterCalls, 2);
+    const data = (await res.json()) as { markSchemeSummary: string };
+    assert.match(data.markSchemeSummary, /Fallback marking scheme guidance/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

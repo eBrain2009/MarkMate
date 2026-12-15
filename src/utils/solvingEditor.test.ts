@@ -21,7 +21,9 @@ import {
   simplifyStrokePoints,
   snapShapeEndPoint,
   SOLVE_FONT_OPTIONS,
+  SOLVE_TEXT_BOX_OPTIONS,
   undoPageHistory,
+  wrapSolveTextLines,
   ZOOM_STEPS,
   type SolveElement,
   type TextSolveElement,
@@ -256,4 +258,40 @@ test('findElementsHitByEraserSegment catches multiple strokes crossed by fast sw
   assert.deepEqual(hitIds.sort(), ['pen-a', 'pen-b']);
 });
 
+test('wrapSolveTextLines wraps long text into bounded lines and updates getTextCardRect height cleanly', () => {
+  const outlineOpt = SOLVE_TEXT_BOX_OPTIONS.find((opt) => opt.id === 'card');
+  assert.equal(outlineOpt?.label, 'Outline');
 
+  const lines = wrapSolveTextLines(
+    'Integrate x^2 + 3x dx from 0 to 4 step by step',
+    180,
+    20,
+    'sans',
+    'bold'
+  );
+  assert.ok(lines.length >= 2);
+  assert.ok(lines.every((line) => line.length <= 18));
+
+  const unwrappedEl: TextSolveElement = {
+    id: 't-free',
+    kind: 'text',
+    color: '#1d4ed8',
+    fontSize: 20,
+    fontFamily: 'sans',
+    fontWeight: 'bold',
+    boxStyle: 'card',
+    x: 100,
+    y: 120,
+    text: 'Integrate x^2 + 3x dx from 0 to 4 step by step',
+  };
+  const wrappedEl: TextSolveElement = {
+    ...unwrappedEl,
+    id: 't-fixed',
+    width: 200,
+  };
+
+  const freeRect = getTextCardRect(unwrappedEl);
+  const fixedRect = getTextCardRect(wrappedEl);
+  assert.ok(fixedRect.width < freeRect.width);
+  assert.ok(fixedRect.height > freeRect.height);
+});

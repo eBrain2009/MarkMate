@@ -66,6 +66,7 @@ export interface TextSolveElement {
   boxStyle?: SolveTextBoxStyle;
   x: number;
   y: number;
+  width?: number;
   text: string;
 }
 
@@ -164,8 +165,8 @@ export const SOLVE_TEXT_BOX_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { id: 'plain', label: 'Plain' },
-  { id: 'card', label: 'White Card' },
-  { id: 'tinted', label: 'Callout' },
+  { id: 'card', label: 'Outline' },
+  { id: 'tinted', label: 'Soft Tint' },
 ];
 
 export const QUICK_MATH_SYMBOLS: ReadonlyArray<string> = [
@@ -428,7 +429,93 @@ function pointToSegmentDistance(
   return Math.hypot(px - projX, py - projY);
 }
 
-export function getTextCardRect(el: TextSolveElement): {
+export function estimateSolveCharWidth(
+  fontSize: number,
+  fontFamily?: SolveFontFamily,
+  fontWeight?: SolveTextWeight
+): number {
+  const charFactor =
+    fontFamily === 'mono'
+      ? 0.6
+      : fontFamily === 'handwriting'
+        ? 0.56
+        : fontFamily === 'serif'
+          ? 0.49
+          : 0.51;
+  const weightFactor = fontWeight === 'normal' ? 0.95 : 1.02;
+  return Math.max(4, fontSize * charFactor * weightFactor);
+}
+
+export function wrapSolveTextLines(
+  text: string,
+  maxWidthNorm: number | undefined,
+  fontSize: number,
+  fontFamily?: SolveFontFamily,
+  fontWeight?: SolveTextWeight,
+  measureWidthNorm?: (sample: string) => number
+): string[] {
+  const rawParagraphs = (text || ' ').split('\n');
+  if (!maxWidthNorm || !Number.isFinite(maxWidthNorm) || maxWidthNorm <= 0) {
+    return rawParagraphs;
+  }
+
+  const charWidth = estimateSolveCharWidth(fontSize, fontFamily, fontWeight);
+  const measure =
+    measureWidthNorm ?? ((sample: string) => sample.length * charWidth);
+  const wrapped: string[] = [];
+
+  for (const para of rawParagraphs) {
+    if (!para) {
+      wrapped.push('');
+      continue;
+    }
+    const tokens = para.split(/(\s+)/);
+    let current = '';
+
+    for (const token of tokens) {
+      if (!token) continue;
+      if (measure(current + token) <= maxWidthNorm) {
+        current += token;
+        continue;
+      }
+
+      if (/^\s+$/.test(token)) {
+        if (current.trim().length > 0) {
+          wrapped.push(current.trimEnd());
+          current = '';
+        }
+        continue;
+      }
+
+      if (current.trim().length > 0) {
+        wrapped.push(current.trimEnd());
+        current = '';
+      }
+
+      if (measure(token) <= maxWidthNorm) {
+        current = token;
+      } else {
+        for (const ch of token) {
+          if (current.length > 0 && measure(current + ch) > maxWidthNorm) {
+            wrapped.push(current);
+            current = ch;
+          } else {
+            current += ch;
+          }
+        }
+      }
+    }
+
+    wrapped.push(current);
+  }
+
+  return wrapped.length > 0 ? wrapped : [' '];
+}
+
+export function getTextCardRect(
+  el: TextSolveElement,
+  measureWidthNorm?: (sample: string) => number
+): {
   x: number;
   y: number;
   width: number;
@@ -436,20 +523,36 @@ export function getTextCardRect(el: TextSolveElement): {
   padX: number;
   padY: number;
 } {
-  const lines = (el.text || ' ').split('\n');
-  const longest = lines.reduce((max, line) => Math.max(max, line.length), 1);
-  const charFactor =
-    el.fontFamily === 'mono'
-      ? 0.64
-      : el.fontFamily === 'handwriting'
-        ? 0.62
-        : 0.57;
-  const weightFactor = el.fontWeight === 'normal' ? 0.96 : 1.03;
   const boxStyle = el.boxStyle ?? 'plain';
-  const padX = boxStyle === 'plain' ? 4 : 11;
-  const padY = boxStyle === 'plain' ? 2 : 8;
+  const padX = boxStyle === 'plain' ? 4 : 10;
+  const padY = boxStyle === 'plain' ? 2 : 7;
+  const contentWidthAvail = el.width
+    ? Math.max(48, el.width - padX * 2)
+    : undefined;
+  const lines = wrapSolveTextLines(
+    el.text || ' ',
+    contentWidthAvail,
+    el.fontSize,
+    el.fontFamily,
+    el.fontWeight,
+    measureWidthNorm
+  );
+  const charWidth = estimateSolveCharWidth(
+    el.fontSize,
+    el.fontFamily,
+    el.fontWeight
+  );
+  const measure =
+    measureWidthNorm ?? ((sample: string) => sample.length * charWidth);
+  const longestWidth = lines.reduce(
+    (max, line) => Math.max(max, measure(line || ' ')),
+    40
+  );
 
-  const textWidth = Math.max(40, longest * el.fontSize * charFactor * weightFactor);
+  const measuredWidth = Math.max(40, longestWidth);
+  const textWidth = contentWidthAvail
+    ? Math.max(contentWidthAvail, measuredWidth)
+    : measuredWidth;
   const textHeight = Math.max(
     el.fontSize * 1.25,
     lines.length * el.fontSize * 1.28
@@ -1081,8 +1184,35 @@ export async function renderSolvedPageDataUrl(params: {
       }
       case 'text': {
         const boxStyle = el.boxStyle ?? 'plain';
+        const padX = boxStyle === 'plain' ? 4 : 10;
+        const wrapLimit = el.width
+          ? Math.max(48, el.width - padX * 2)
+          : Math.max(120, NORM_SPACE_WIDTH - el.x - 16);
+
+        const pxFont = Math.max(8, el.fontSize * scale);
+        const weightNum = el.fontWeight === 'normal' ? '500' : '700';
+        const stylePrefix = el.fontStyle === 'italic' ? 'italic ' : '';
+        ctx.font = `${stylePrefix}${weightNum} ${pxFont}px ${resolveSolveFontCss(el.fontFamily)}`;
+        const measureWidthNorm = (sample: string) =>
+          ctx.measureText(sample).width / Math.max(0.01, scale);
+
+        const lines = wrapSolveTextLines(
+          el.text,
+          wrapLimit,
+          el.fontSize,
+          el.fontFamily,
+          el.fontWeight,
+          measureWidthNorm
+        );
+
         if (boxStyle === 'card' || boxStyle === 'tinted') {
-          const card = getTextCardRect(el);
+          const card = getTextCardRect(
+            {
+              ...el,
+              text: lines.join('\n'),
+            },
+            measureWidthNorm
+          );
           drawRoundedRectPath(
             ctx,
             card.x * scale,
@@ -1091,24 +1221,20 @@ export async function renderSolvedPageDataUrl(params: {
             card.height * scale,
             8 * scale
           );
-          ctx.fillStyle =
-            boxStyle === 'card'
-              ? 'rgba(255, 255, 255, 0.96)'
-              : hexToRgba(el.color, 0.12);
-          ctx.fill();
+          if (boxStyle === 'tinted') {
+            ctx.fillStyle = hexToRgba(el.color, 0.08);
+            ctx.fill();
+          }
           ctx.strokeStyle =
-            boxStyle === 'card' ? '#cbd5e1' : hexToRgba(el.color, 0.45);
-          ctx.lineWidth = 1.6 * scale;
+            boxStyle === 'card'
+              ? 'rgba(100, 116, 139, 0.65)'
+              : hexToRgba(el.color, 0.36);
+          ctx.lineWidth = 1.4 * scale;
           ctx.stroke();
         }
 
-        const pxFont = Math.max(12, el.fontSize * scale);
-        const weightNum = el.fontWeight === 'normal' ? '500' : '700';
-        const stylePrefix = el.fontStyle === 'italic' ? 'italic ' : '';
         ctx.fillStyle = el.color;
-        ctx.font = `${stylePrefix}${weightNum} ${pxFont}px ${resolveSolveFontCss(el.fontFamily)}`;
         ctx.textBaseline = 'top';
-        const lines = el.text.split('\n');
         const lineHeight = pxFont * 1.28;
         lines.forEach((line, idx) => {
           ctx.fillText(line, el.x * scale, el.y * scale + idx * lineHeight);

@@ -250,10 +250,7 @@ async function callOpenRouterWebSearch(params: {
     if (err instanceof OpenRouterApiError && err.status === 401) {
       throw err;
     }
-    if (err instanceof OpenRouterApiError && err.status === 402) {
-      throw err;
-    }
-    // Retry without web plugin or image if provider endpoint rejects plugin/multimodal combination
+    // Retry without web plugin if provider/account rejects paid web plugin (e.g. 400 or 402 on :free)
     try {
       return await callOpenRouterRaw({
         messages: [{ role: 'user', content: params.content }],
