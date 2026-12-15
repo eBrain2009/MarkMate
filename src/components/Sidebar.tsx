@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { SubscriptionState } from '../types';
 import { getRemainingChecks, getUsagePercent } from '../utils/quota';
+import { MarkMateLogo } from './MarkMateLogo';
 
 export type WorkspaceTab =
   | 'library'
@@ -80,9 +81,9 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectTab('library')}
-            className="text-left font-display text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-800 rounded"
+            className="text-left rounded focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-800"
           >
-            MarkMate
+            <MarkMateLogo size={28} wordmarkClassName="text-xl" />
           </button>
 
           <nav
@@ -223,9 +224,9 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectTab('library')}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="text-left rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
           >
-            MarkMate
+            <MarkMateLogo size={24} wordmarkClassName="text-lg" />
           </button>
           <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0">
             <span>

@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthPage } from './components/AuthPage';
 import { LibraryView } from './components/LibraryView';
+import { MarkMateMark } from './components/MarkMateLogo';
 import { ProfileView } from './components/ProfileView';
 import { Sidebar, type WorkspaceTab } from './components/Sidebar';
 import { SolvingView } from './components/SolvingView';
@@ -435,8 +436,9 @@ export default function App() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
         <div className="flex items-center gap-3 text-sm font-medium text-slate-600">
+          <MarkMateMark size={26} />
           <Loader2
-            className="h-5 w-5 animate-spin text-blue-800"
+            className="h-4 w-4 animate-spin text-blue-800"
             aria-hidden="true"
           />
           <span>Connecting to MarkMate...</span>

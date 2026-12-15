@@ -10,6 +10,7 @@ import {
 import { Eye, EyeOff, Loader2, MailCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { auth, googleProvider } from '../firebase';
+import { MarkMateLogo } from './MarkMateLogo';
 
 interface AuthPageProps {
   currentUser: User | null;
@@ -135,9 +136,7 @@ export function AuthPage({
       {/* Left Minimal Form Column */}
       <div className="lg:col-span-6 flex flex-col justify-between px-5 py-4 sm:px-10 lg:px-14 lg:py-5">
         <header className="flex items-center justify-between">
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            MarkMate
-          </span>
+          <MarkMateLogo size={28} wordmarkClassName="text-lg" />
           <button
             type="button"
             onClick={onExplorePublic}
