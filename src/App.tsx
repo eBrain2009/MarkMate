@@ -2,6 +2,7 @@ import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthPage } from './components/AuthPage';
+import { HistoryAnalyticsView } from './components/HistoryAnalyticsView';
 import { LibraryView } from './components/LibraryView';
 import { MarkMateMark } from './components/MarkMateLogo';
 import { PaperWorkspaceView } from './components/PaperWorkspaceView';
@@ -478,9 +479,11 @@ export default function App() {
         ? `Paper Studio${selectedPaper ? ` / ${selectedPaper.paperCode}` : ''}`
         : activeTab === 'speaking'
           ? 'English Speaking Lab'
-          : activeTab === 'profile'
-            ? 'Creator Channel'
-            : 'Plan & Usage ($20/mo)';
+          : activeTab === 'history'
+            ? 'History & Analytics'
+            : activeTab === 'profile'
+              ? 'Creator Channel'
+              : 'Plan & Usage ($20/mo)';
 
   const activeProfileUid =
     selectedProfileUid ?? (user?.emailVerified ? user.uid : null);
@@ -556,6 +559,18 @@ export default function App() {
           )}
 
           {activeTab === 'speaking' && <SpeakingLabView />}
+
+          {activeTab === 'history' && (
+            <HistoryAnalyticsView
+              user={user?.emailVerified ? user : null}
+              papers={papers}
+              subscription={subscription}
+              onOpenPaper={(paperId) => handleOpenPaper(paperId)}
+              onGoToStudio={() => setActiveTab('studio')}
+              onGoToLibrary={() => setActiveTab('library')}
+              onRequireAuth={() => setExplorePublic(false)}
+            />
+          )}
 
           {activeTab === 'profile' && activeProfileUid && (
             <ProfileView

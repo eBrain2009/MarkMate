@@ -1,5 +1,6 @@
 import type { User } from 'firebase/auth';
 import {
+  BarChart3,
   BookOpen,
   CreditCard,
   LogIn,
@@ -16,6 +17,7 @@ export type WorkspaceTab =
   | 'library'
   | 'studio'
   | 'speaking'
+  | 'history'
   | 'profile'
   | 'billing';
 
@@ -37,6 +39,7 @@ const NAV_ITEMS: ReadonlyArray<{
   { id: 'library', label: 'Shared Library', icon: BookOpen },
   { id: 'studio', label: 'Paper Studio', icon: PenTool },
   { id: 'speaking', label: 'Speaking Lab', icon: Mic },
+  { id: 'history', label: 'History & Analytics', icon: BarChart3 },
   { id: 'profile', label: 'My Channel', icon: UserRound },
   { id: 'billing', label: 'Plan & Usage', icon: CreditCard },
 ];
@@ -248,7 +251,7 @@ export function Sidebar({
         </div>
         <nav
           aria-label="Mobile workspace tabs"
-          className="mt-2 grid grid-cols-5 gap-1"
+          className="mt-2 grid grid-cols-6 gap-1"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
@@ -259,9 +262,11 @@ export function Sidebar({
                   ? 'Studio'
                   : item.id === 'speaking'
                     ? 'Speak'
-                    : item.id === 'profile'
-                      ? 'Channel'
-                      : 'Plan';
+                    : item.id === 'history'
+                      ? 'History'
+                      : item.id === 'profile'
+                        ? 'Channel'
+                        : 'Plan';
             return (
               <button
                 key={item.id}
