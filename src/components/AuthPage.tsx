@@ -216,7 +216,7 @@ export function AuthPage({
                 </h1>
                 <p className="mt-1 text-xs text-slate-600">
                   {mode === 'signin'
-                    ? 'Shared past papers, web mark schemes, and 50 checks/month.'
+                    ? 'Shared past papers, AI mark schemes, and 50 checks/month.'
                     : 'Start with 3 free checks or upgrade to $20/mo for 50 checks.'}
                 </p>
               </div>
@@ -450,7 +450,7 @@ export function AuthPage({
 
         <div className="absolute bottom-7 left-8 right-8 text-white">
           <p className="font-display text-lg font-semibold tracking-tight text-balance max-w-md">
-            Examiner-grade feedback grounded in live marking schemes.
+            Examiner-grade feedback grounded in syllabus marking schemes.
           </p>
           <p className="mt-1.5 text-xs text-slate-200">
             Cambridge CAIE · Edexcel · AQA · OCR · IB · WJEC

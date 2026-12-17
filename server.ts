@@ -6,6 +6,7 @@ import { createServer as createViteServer } from 'vite';
 import { Modality, type LiveServerMessage } from '@google/genai';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type {
+  AiModelPreference,
   ExamBoard,
   PastPaper,
   SpeakingExamBoardId,
@@ -280,6 +281,7 @@ async function startServer() {
       pageNumber?: unknown;
       rasterImageDataUrl?: unknown;
       focusNote?: unknown;
+      aiModelPreference?: unknown;
     };
 
     const pageNumber = Number(body.pageNumber);
@@ -314,6 +316,8 @@ async function startServer() {
       typeof body.focusNote === 'string'
         ? body.focusNote.trim().slice(0, 300)
         : undefined;
+    const aiModelPreference: AiModelPreference =
+      body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
 
     try {
       const result = await runExaminerCheckWithWebSearch({
@@ -321,6 +325,7 @@ async function startServer() {
         pageNumber,
         pageImageDataUrl: body.rasterImageDataUrl,
         focusNote,
+        aiModelPreference,
       });
       res.json(result);
     } catch (err) {
@@ -332,12 +337,12 @@ async function startServer() {
     }
   });
 
-  // Step 1 of Full-PDF Examiner Check: Grounded web mark scheme search
+  // Step 1 of Full-PDF Examiner Check: Model-only mark scheme generation
   app.post('/api/examiner/mark-scheme', async (req, res) => {
     const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
     if (!verifiedUser || !verifiedUser.emailVerified) {
       res.status(401).json({
-        error: 'Sign in with a verified Firebase account to search marking schemes.',
+        error: 'Sign in with a verified Firebase account to generate marking schemes.',
       });
       return;
     }
@@ -346,6 +351,7 @@ async function startServer() {
       paper?: Partial<PastPaper>;
       sampleImages?: unknown;
       focusNote?: unknown;
+      aiModelPreference?: unknown;
     };
 
     if (!body.paper) {
@@ -379,18 +385,21 @@ async function startServer() {
       typeof body.focusNote === 'string'
         ? body.focusNote.trim().slice(0, 300)
         : undefined;
+    const aiModelPreference: AiModelPreference =
+      body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
 
     try {
       const result = await searchPaperMarkScheme({
         paper: paperStub,
         sampleImages,
         focusNote,
+        aiModelPreference,
       });
       res.json(result);
     } catch (err) {
       const { status, message } = toSafeApiError(
         err,
-        'Mark scheme search failed while querying OpenRouter AI.'
+        'Mark scheme generation failed while querying OpenRouter AI.'
       );
       res.status(status).json({ error: message });
     }
@@ -411,6 +420,7 @@ async function startServer() {
       markSchemeSummary?: unknown;
       pages?: Array<{ pageNumber?: unknown; rasterImageDataUrl?: unknown }>;
       focusNote?: unknown;
+      aiModelPreference?: unknown;
     };
 
     if (!body.paper || !Array.isArray(body.pages) || body.pages.length === 0) {
@@ -463,6 +473,8 @@ async function startServer() {
       typeof body.focusNote === 'string'
         ? body.focusNote.trim().slice(0, 300)
         : undefined;
+    const aiModelPreference: AiModelPreference =
+      body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
 
     try {
       const pageResults = await annotatePaperPageBatch({
@@ -470,6 +482,7 @@ async function startServer() {
         markSchemeSummary,
         pages: validPages,
         focusNote,
+        aiModelPreference,
       });
       res.json({ pageResults });
     } catch (err) {
@@ -481,7 +494,7 @@ async function startServer() {
     }
   });
 
-  // Prepare real English speaking script & rubric via OpenRouter web search
+  // Prepare English speaking script & rubric via OpenRouter AI model
   app.post('/api/speaking/script', async (req, res) => {
     const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
     if (!verifiedUser || !verifiedUser.emailVerified) {

@@ -6,6 +6,8 @@ export type ExamBoard =
   | 'IB'
   | 'WJEC';
 
+export type AiModelPreference = 'auto-free' | 'deepseek-free';
+
 export type AnnotationKind =
   | 'tick'
   | 'cross'

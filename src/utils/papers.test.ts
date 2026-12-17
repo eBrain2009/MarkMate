@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   buildMarkSchemeQuery,
   filterPastPapers,
+  inferPaperMetadataFromFilename,
+  isLocalDraftPaperId,
   normalizePaperCode,
   sanitizeAnnotations,
   summarizePageScore,
@@ -90,3 +92,25 @@ test('buildMarkSchemeQuery constructs board-specific mark scheme query', () => {
   assert.match(q, /9709\/32/);
   assert.match(q, /mark scheme/i);
 });
+
+test('isLocalDraftPaperId identifies unsaved workspace drafts', () => {
+  assert.equal(isLocalDraftPaperId('local-draft-12345'), true);
+  assert.equal(isLocalDraftPaperId('paper-abc'), false);
+  assert.equal(isLocalDraftPaperId(null), false);
+});
+
+test('inferPaperMetadataFromFilename extracts CAIE code, board, and session', () => {
+  const caie = inferPaperMetadataFromFilename('9709_s24_qp_32.pdf');
+  assert.equal(caie.board, 'Cambridge CAIE');
+  assert.equal(caie.subject, 'Mathematics');
+  assert.equal(caie.paperCode, '9709/32');
+  assert.equal(caie.session, 'May/June 2024');
+  assert.equal(caie.level, 'A-Level');
+
+  const edexcel = inferPaperMetadataFromFilename('Edexcel_WPH11_01_May2023.pdf');
+  assert.equal(edexcel.board, 'Edexcel');
+  assert.equal(edexcel.subject, 'Physics');
+  assert.equal(edexcel.paperCode, 'WPH11/01');
+  assert.equal(edexcel.session, 'May 2023');
+});
+

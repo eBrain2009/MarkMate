@@ -120,3 +120,126 @@ export function buildMarkSchemeQuery(
 ): string {
   return `${paper.board} ${paper.level} ${paper.subject} ${paper.paperCode} ${paper.session} official mark scheme marking criteria page ${pageNumber}`;
 }
+
+export const LOCAL_DRAFT_PREFIX = 'local-draft-';
+
+export function isLocalDraftPaperId(paperId: string | null | undefined): boolean {
+  return Boolean(paperId && paperId.startsWith(LOCAL_DRAFT_PREFIX));
+}
+
+export interface InferredPaperMetadata {
+  title: string;
+  board: ExamBoard;
+  subject: string;
+  paperCode: string;
+  session: string;
+  level: string;
+  totalMarks: number;
+}
+
+const SUBJECT_PATTERNS: Array<[RegExp, string]> = [
+  [/\bmath(?:s|ematics)?\b|\b9709\b|\b9702\b|\b9ma0\b|\b0580\b|\bwma\d+/i, 'Mathematics'],
+  [/\bphys(?:ics)?\b|\b9702\b|\b0625\b|\bwph\d+/i, 'Physics'],
+  [/\bchem(?:istry)?\b|\b9701\b|\b0620\b|\bwch\d+/i, 'Chemistry'],
+  [/\bbio(?:logy)?\b|\b9700\b|\b0610\b|\bwbi\d+/i, 'Biology'],
+  [/\becon(?:omics)?\b|\b9708\b|\b0455\b|\bwec\d+/i, 'Economics'],
+  [/\bcomp(?:uter)?\b|\b9618\b|\b0478\b/i, 'Computer Science'],
+  [/\beng(?:lish)?\b|\b9093\b|\b0500\b/i, 'English'],
+];
+
+export function inferPaperMetadataFromFilename(
+  filename: string
+): InferredPaperMetadata {
+  const baseName = filename.replace(/\.pdf$/i, '').trim();
+  const cleanTitle =
+    baseName.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim() ||
+    'Past Paper Draft';
+
+  const lower = cleanTitle.toLowerCase();
+
+  let board: ExamBoard = 'Cambridge CAIE';
+  if (/\bedexcel\b|\bw(?:ph|ma|ch|bi|ec)\d+|\b9ma\d|\b4ma\d|\bias\b/i.test(lower)) {
+    board = 'Edexcel';
+  } else if (/\baqa\b/i.test(lower)) {
+    board = 'AQA';
+  } else if (/\bocr\b/i.test(lower)) {
+    board = 'OCR';
+  } else if (/\bib\b|\bbaccalaureate\b/i.test(lower)) {
+    board = 'IB';
+  } else if (/\bwjec\b|\beduqas\b/i.test(lower)) {
+    board = 'WJEC';
+  }
+
+  let subject = 'Past Paper';
+  // Check exact Cambridge codes first (9702 physics vs 9709 maths)
+  if (/\b9702\b|\b0625\b|\bphys/i.test(lower) || /\bwph/i.test(lower)) {
+    subject = 'Physics';
+  } else if (/\b9709\b|\b0580\b|\b9ma0\b|\bmath/i.test(lower) || /\bwma/i.test(lower)) {
+    subject = 'Mathematics';
+  } else {
+    for (const [pattern, label] of SUBJECT_PATTERNS) {
+      if (pattern.test(lower)) {
+        subject = label;
+        break;
+      }
+    }
+  }
+
+  // Cambridge standard filename e.g. 9709_s24_qp_32 or 0580_w23_qp_42
+  const caieMatch = baseName.match(/\b(\d{4})[_-]?([msw])(\d{2})(?:[_-]?(?:qp|ms|in)[_-]?(\d{2}))?/i);
+  let paperCode = 'PAPER-01';
+  let session = '2025';
+  if (caieMatch) {
+    const [, syllabus, seriesChar, yr, variant] = caieMatch;
+    paperCode = variant ? `${syllabus}/${variant}` : syllabus;
+    const yearFull = `20${yr}`;
+    const s = seriesChar.toLowerCase();
+    session =
+      s === 's'
+        ? `May/June ${yearFull}`
+        : s === 'w'
+          ? `Oct/Nov ${yearFull}`
+          : `Feb/March ${yearFull}`;
+  } else {
+    const codeMatch = baseName.match(
+      /(?:^|[\s_-])([a-z]{1,4}\d{2,4}[a-z]?(?:[_/-]\d{1,2})?|\d{4}[_/-]\d{2})(?=$|[\s_-])/i
+    );
+    if (codeMatch) {
+      paperCode = normalizePaperCode(codeMatch[1].replace(/[_-]+/g, '/'));
+    }
+    const yearMatch = cleanTitle.match(/(?:^|[^0-9])(20\d{2})(?=$|[^0-9])/);
+    const monthMatch = cleanTitle.match(
+      /(?:^|[^a-z])(jan|feb|mar|may|jun|june|jul|oct|nov|dec)(?=$|[^a-z])/i
+    );
+    if (monthMatch && yearMatch) {
+      const m =
+        monthMatch[1].charAt(0).toUpperCase() +
+        monthMatch[1].slice(1).toLowerCase();
+      session = `${m} ${yearMatch[1]}`;
+    } else if (yearMatch) {
+      session = yearMatch[1];
+    }
+  }
+
+  let level = 'A-Level';
+  if (/\bigcse\b|\bgcse\b|\b0580\b|\b0625\b|\b0620\b|\b0610\b/i.test(lower)) {
+    level = 'IGCSE';
+  } else if (/\bo[\s-]?level\b/i.test(lower)) {
+    level = 'O-Level';
+  } else if (/\bas[\s-]?level\b|\bias\b/i.test(lower)) {
+    level = 'AS-Level';
+  } else if (board === 'IB') {
+    level = 'IB Diploma';
+  }
+
+  return {
+    title: cleanTitle,
+    board,
+    subject,
+    paperCode,
+    session,
+    level,
+    totalMarks: 75,
+  };
+}
+

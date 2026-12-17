@@ -17,9 +17,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  forwardRef,
   memo,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -88,12 +90,37 @@ import {
 } from '../utils/solvingEditor';
 import { SolvingRightDock } from './SolvingRightDock';
 
+export interface EmbeddedSolvePaperInput {
+  paperKey: string;
+  title: string;
+  board: ExamBoard;
+  subject: string;
+  paperCode: string;
+  session: string;
+  level: string;
+  totalMarks: number;
+  pages: SolvePageItem[];
+}
+
+export interface SolvingViewHandle {
+  hasUnsavedEdits: () => boolean;
+  commitTextEditor: () => void;
+  exportFlattenedPages: (
+    compressForFirestore: boolean
+  ) => Promise<Array<{ pageNumber: number; originalImageUrl: string }>>;
+  clearEdits: () => void;
+}
+
 interface SolvingViewProps {
   user: User | null;
   defaultAuthorName?: string;
   papers: PastPaper[];
   onPaperSavedForStudio: (paper: PastPaper) => void;
   onRequireAuth: () => void;
+  embeddedPaper?: EmbeddedSolvePaperInput | null;
+  onTitleChange?: (title: string) => void;
+  onSwitchToAiCheck?: () => void;
+  onHasEditsChange?: (hasEdits: boolean) => void;
 }
 
 type LiveGesture =
@@ -172,7 +199,7 @@ function makeElementId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-async function getImageDimensions(
+export async function getImageDimensions(
   src: string
 ): Promise<{ width: number; height: number }> {
   return new Promise((resolve) => {
@@ -438,15 +465,27 @@ const CommittedElementsLayer = memo(function CommittedElementsLayer({
   );
 });
 
-export function SolvingView({
-  user,
-  defaultAuthorName,
-  papers,
-  onPaperSavedForStudio,
-  onRequireAuth,
-}: SolvingViewProps) {
-  const [docTitle, setDocTitle] = useState('Practice Worksheet');
-  const [pages, setPages] = useState<SolvePageItem[]>([]);
+export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
+  function SolvingView(
+    {
+      user,
+      defaultAuthorName,
+      papers,
+      onPaperSavedForStudio,
+      onRequireAuth,
+      embeddedPaper,
+      onTitleChange,
+      onSwitchToAiCheck,
+      onHasEditsChange,
+    },
+    ref
+  ) {
+    const [docTitle, setDocTitle] = useState(
+      embeddedPaper?.title || 'Practice Worksheet'
+    );
+    const [pages, setPages] = useState<SolvePageItem[]>(
+      embeddedPaper?.pages ?? []
+    );
   const [currentPageNum, setCurrentPageNum] = useState(1);
   const [histories, setHistories] = useState<Record<number, PageEditHistory>>(
     {}
@@ -571,6 +610,42 @@ export function SolvingView({
       ).length,
     [pages, histories]
   );
+
+  const initialPageCountRef = useRef<number>(embeddedPaper?.pages.length ?? 0);
+  const syncedPaperKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!embeddedPaper) return;
+    if (syncedPaperKeyRef.current === embeddedPaper.paperKey) return;
+    syncedPaperKeyRef.current = embeddedPaper.paperKey;
+    initialPageCountRef.current = embeddedPaper.pages.length;
+    setDocTitle(embeddedPaper.title);
+    setSaveBoard(embeddedPaper.board);
+    setSaveSubject(embeddedPaper.subject);
+    setSaveCode(embeddedPaper.paperCode);
+    setSaveSession(embeddedPaper.session);
+    setSaveLevel(embeddedPaper.level);
+    setSaveTotalMarks(String(embeddedPaper.totalMarks));
+    setPages(embeddedPaper.pages);
+    setHistories({});
+    setSelectedId(null);
+    setEditingText(null);
+    setCurrentPageNum(1);
+    setShowSavePanel(false);
+    setErrorMsg(null);
+    setStatusNotice(null);
+  }, [embeddedPaper]);
+
+  useEffect(() => {
+    if (!embeddedPaper) return;
+    setDocTitle(embeddedPaper.title);
+  }, [embeddedPaper?.title, embeddedPaper]);
+
+  useEffect(() => {
+    if (!onHasEditsChange) return;
+    const hasAddedPages = pages.length !== initialPageCountRef.current;
+    onHasEditsChange(editedPageCount > 0 || hasAddedPages);
+  }, [editedPageCount, pages.length, onHasEditsChange]);
 
   const commitElementsForCurrentPage = useCallback(
     (nextElements: SolveElement[]) => {
@@ -1886,6 +1961,30 @@ export function SolvingView({
     return outputPages;
   }
 
+  useImperativeHandle(ref, () => ({
+    hasUnsavedEdits: () => {
+      const hasAddedPages = pages.length !== initialPageCountRef.current;
+      return (
+        editedPageCount > 0 ||
+        hasAddedPages ||
+        Boolean(editingText && editingText.value.trim().length > 0)
+      );
+    },
+    commitTextEditor: () => {
+      if (editingText) commitActiveTextEditor();
+    },
+    exportFlattenedPages: async (compressForFirestore: boolean) => {
+      if (editingText) commitActiveTextEditor();
+      return buildFlattenedPages(compressForFirestore);
+    },
+    clearEdits: () => {
+      setHistories({});
+      setSelectedId(null);
+      setEditingText(null);
+      initialPageCountRef.current = pages.length;
+    },
+  }));
+
   async function handleDownloadSolvedPdf() {
     if (pages.length === 0) return;
     if (editingText) commitActiveTextEditor();
@@ -2296,6 +2395,11 @@ export function SolvingView({
             <button
               type="button"
               onClick={() => {
+                if (onSwitchToAiCheck) {
+                  toggleFullscreen();
+                  onSwitchToAiCheck();
+                  return;
+                }
                 if (!user || !user.emailVerified) {
                   toggleFullscreen();
                   onRequireAuth();
@@ -2321,6 +2425,46 @@ export function SolvingView({
             </button>
           </div>
         </div>
+      ) : embeddedPaper ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="text-xs font-mono tabular-nums text-slate-600">
+              {editedPageCount} {editedPageCount === 1 ? 'page' : 'pages'} edited
+            </span>
+            <span className="hidden md:inline text-xs text-slate-400">
+              · Shortcuts: V/P/H/T/E · F Full Screen · Ctrl+Z
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleAddBlankWorkingPage}
+              disabled={pages.length >= MAX_PDF_PAGES}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 whitespace-nowrap shrink-0"
+            >
+              <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>+ Blank Page</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadSolvedPdf()}
+              disabled={exportingPdf}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {exportingPdf ? (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{exportingPdf ? 'Building PDF...' : 'Download .PDF'}</span>
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:px-4 sm:py-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 flex-1 space-y-0.5">
@@ -2331,7 +2475,10 @@ export function SolvingView({
               id="solve-doc-title"
               type="text"
               value={docTitle}
-              onChange={(e) => setDocTitle(e.target.value)}
+              onChange={(e) => {
+                setDocTitle(e.target.value);
+                onTitleChange?.(e.target.value);
+              }}
               className="w-full max-w-md rounded-md border border-transparent bg-transparent px-1.5 py-0.5 font-display text-lg font-bold tracking-tight text-slate-900 hover:border-slate-200 focus:border-blue-800 focus:bg-slate-50 focus:outline-none"
             />
             <p className="px-1.5 text-xs text-slate-500 font-mono tabular-nums">
@@ -3104,4 +3251,5 @@ export function SolvingView({
       )}
     </section>
   );
-}
+});
+

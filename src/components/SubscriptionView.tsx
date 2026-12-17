@@ -349,8 +349,8 @@ export function SubscriptionView({
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
             Simple monthly pricing built for focused exam preparation: $20/month
-            for 50 full past-paper examiner checks with live web mark scheme
-            lookup, billed securely via Dodo Payments.
+            for 50 full past-paper examiner checks with syllabus mark scheme
+            grading, billed securely via Dodo Payments.
           </p>
         </div>
 

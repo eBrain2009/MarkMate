@@ -4,17 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthPage } from './components/AuthPage';
 import { LibraryView } from './components/LibraryView';
 import { MarkMateMark } from './components/MarkMateLogo';
+import { PaperWorkspaceView } from './components/PaperWorkspaceView';
 import { ProfileView } from './components/ProfileView';
 import { Sidebar, type WorkspaceTab } from './components/Sidebar';
-import { SolvingView } from './components/SolvingView';
 import { SpeakingLabView } from './components/SpeakingLabView';
-import { StudioView } from './components/StudioView';
 import {
   SubscriptionView,
   type DodoStatus,
   type PaymentNotice,
 } from './components/SubscriptionView';
-import { UploadView } from './components/UploadView';
 import { auth } from './firebase';
 import {
   activateProPlanInFirestore,
@@ -98,6 +96,9 @@ export default function App() {
     null
   );
   const [focusCommentsNonce, setFocusCommentsNonce] = useState(0);
+  const [openPaperNonce, setOpenPaperNonce] = useState(0);
+  const [openPickerNonce, setOpenPickerNonce] = useState(0);
+  const [studioStartInPicker, setStudioStartInPicker] = useState(true);
 
   const confirmedSessionRef = useRef<string | null>(null);
   const checksUsedRef = useRef(subscription.checksUsed);
@@ -322,16 +323,27 @@ export default function App() {
   }, [firestorePapers, localOverlayMap, engagementMap]);
 
   const selectedPaper = useMemo(
-    () => papers.find((p) => p.id === selectedPaperId) ?? papers[0] ?? null,
+    () =>
+      selectedPaperId
+        ? papers.find((p) => p.id === selectedPaperId) ?? null
+        : null,
     [papers, selectedPaperId]
   );
 
   function handleOpenPaper(paperId: string, focusComments = false) {
     setSelectedPaperId(paperId);
+    setStudioStartInPicker(false);
+    setOpenPaperNonce((n) => n + 1);
     setActiveTab('studio');
     if (focusComments) {
       setFocusCommentsNonce((n) => n + 1);
     }
+  }
+
+  function handleOpenUploadPicker() {
+    setStudioStartInPicker(true);
+    setOpenPickerNonce((n) => n + 1);
+    setActiveTab('studio');
   }
 
   function handleOpenProfile(ownerId: string) {
@@ -404,6 +416,7 @@ export default function App() {
   function handlePaperCreated(newPaper: PastPaper) {
     setLocalOverlayMap((prev) => ({ ...prev, [newPaper.id]: newPaper }));
     setSelectedPaperId(newPaper.id);
+    setStudioStartInPicker(false);
     setActiveTab('studio');
   }
 
@@ -461,17 +474,13 @@ export default function App() {
   const breadcrumbLabel =
     activeTab === 'library'
       ? 'Shared Library'
-      : activeTab === 'solving'
-        ? 'Solving Workspace'
-        : activeTab === 'studio'
-          ? `Paper Studio / ${selectedPaper?.paperCode ?? 'Select Paper'}`
-          : activeTab === 'speaking'
-            ? 'English Speaking Lab'
-            : activeTab === 'upload'
-              ? 'Upload & PDF Extractor'
-              : activeTab === 'profile'
-                ? 'Creator Channel'
-                : 'Plan & Usage ($20/mo)';
+      : activeTab === 'studio'
+        ? `Paper Studio${selectedPaper ? ` / ${selectedPaper.paperCode}` : ''}`
+        : activeTab === 'speaking'
+          ? 'English Speaking Lab'
+          : activeTab === 'profile'
+            ? 'Creator Channel'
+            : 'Plan & Usage ($20/mo)';
 
   const activeProfileUid =
     selectedProfileUid ?? (user?.emailVerified ? user.uid : null);
@@ -499,10 +508,10 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setActiveTab('upload')}
+            onClick={handleOpenUploadPicker}
             className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
           >
-            Upload Past Paper
+            Open / Upload PDF
           </button>
         </header>
 
@@ -515,27 +524,27 @@ export default function App() {
               onOpenProfile={handleOpenProfile}
               onToggleLike={handleToggleLike}
               onToggleShare={handleToggleShare}
-              onGoToUpload={() => setActiveTab('upload')}
-            />
-          )}
-
-          {activeTab === 'solving' && (
-            <SolvingView
-              user={user?.emailVerified ? user : null}
-              defaultAuthorName={currentProfile?.displayName}
-              papers={papers}
-              onPaperSavedForStudio={handlePaperCreated}
-              onRequireAuth={() => setExplorePublic(false)}
+              onGoToUpload={handleOpenUploadPicker}
             />
           )}
 
           {activeTab === 'studio' && (
-            <StudioView
+            <PaperWorkspaceView
               user={user?.emailVerified ? user : null}
               currentProfile={currentProfile}
-              paper={selectedPaper}
+              papers={papers}
+              selectedPaper={selectedPaper}
+              initialMode="check"
+              defaultShowPicker={studioStartInPicker}
+              openPaperNonce={openPaperNonce}
+              openPickerNonce={openPickerNonce}
               subscription={subscription}
               focusCommentsNonce={focusCommentsNonce}
+              onSelectLibraryPaper={(paperId) => {
+                setSelectedPaperId(paperId);
+                setStudioStartInPicker(false);
+              }}
+              onPaperCreated={handlePaperCreated}
               onPaperUpdated={handlePaperUpdated}
               onEngagementChanged={handleEngagementChanged}
               onToggleLike={handleToggleLike}
@@ -548,15 +557,6 @@ export default function App() {
 
           {activeTab === 'speaking' && <SpeakingLabView />}
 
-          {activeTab === 'upload' && (
-            <UploadView
-              user={user?.emailVerified ? user : null}
-              defaultAuthorName={currentProfile?.displayName}
-              onPaperCreated={handlePaperCreated}
-              onRequireAuth={() => setExplorePublic(false)}
-            />
-          )}
-
           {activeTab === 'profile' && activeProfileUid && (
             <ProfileView
               profileUserId={activeProfileUid}
@@ -566,7 +566,7 @@ export default function App() {
               onToggleLike={handleToggleLike}
               onToggleShare={handleToggleShare}
               onBackToLibrary={() => setActiveTab('library')}
-              onGoToUpload={() => setActiveTab('upload')}
+              onGoToUpload={handleOpenUploadPicker}
             />
           )}
 

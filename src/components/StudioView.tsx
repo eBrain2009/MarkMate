@@ -1,12 +1,12 @@
 import type { User } from 'firebase/auth';
 import {
+  BookOpenCheck,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
   ExternalLink,
   FileDown,
-  Globe,
   Heart,
   Loader2,
   LogIn,
@@ -26,6 +26,7 @@ import {
   subscribePaperLikes,
 } from '../services/firestoreService';
 import type {
+  AiModelPreference,
   ExaminerAnnotation,
   MarkingCriterion,
   MarkingSchemeSource,
@@ -49,6 +50,7 @@ import {
   rasterizeImageToAiJpegDataUrl,
   rasterizeImageToPngDataUrl,
 } from '../utils/pdfExtractor';
+import { isLocalDraftPaperId } from '../utils/papers';
 import { formatRelativeDate, getProfileInitials } from '../utils/profiles';
 import { canRunPaperCheck, getRemainingChecks } from '../utils/quota';
 
@@ -58,6 +60,8 @@ interface StudioViewProps {
   paper: PastPaper | null;
   subscription: SubscriptionState;
   focusCommentsNonce: number;
+  embeddedHeader?: boolean;
+  onEnsureSavedPaper?: () => Promise<PastPaper | null>;
   onPaperUpdated: (paper: PastPaper) => void;
   onEngagementChanged: (paperId: string, engagement: PaperEngagement) => void;
   onToggleLike: (paper: PastPaper) => Promise<void>;
@@ -75,6 +79,8 @@ export function StudioView({
   paper,
   subscription,
   focusCommentsNonce,
+  embeddedHeader = false,
+  onEnsureSavedPaper,
   onPaperUpdated,
   onEngagementChanged,
   onToggleLike,
@@ -87,6 +93,8 @@ export function StudioView({
   const [viewMode, setViewMode] = useState<StudioViewMode>('annotated');
   const [zoomPct, setZoomPct] = useState<number>(100);
   const [focusNote, setFocusNote] = useState('');
+  const [aiModelPreference, setAiModelPreference] =
+    useState<AiModelPreference>('auto-free');
   const [checking, setChecking] = useState(false);
   const [checkProgress, setCheckProgress] = useState<{
     stage: string;
@@ -131,7 +139,7 @@ export function StudioView({
 
   // Realtime likes and comments subscription for the active paper
   useEffect(() => {
-    if (!paper) {
+    if (!paper || isLocalDraftPaperId(paper.id)) {
       setComments([]);
       return;
     }
@@ -266,27 +274,47 @@ export function StudioView({
 
     setChecking(true);
     setCheckProgress({
-      stage: 'Searching official marking scheme...',
+      stage: 'Fetching marking scheme & running live web search...',
       current: 0,
       total: sortedPages.length,
     });
 
     try {
+      let targetPaper = paper;
+      if (isLocalDraftPaperId(targetPaper.id)) {
+        if (!onEnsureSavedPaper) {
+          throw new Error('Save this worksheet to your library before running AI Examiner.');
+        }
+        setCheckProgress({
+          stage: 'Saving worksheet pages to your library...',
+          current: 0,
+          total: sortedPages.length,
+        });
+        const persisted = await onEnsureSavedPaper();
+        if (!persisted) {
+          throw new Error('Could not save this draft before AI checking.');
+        }
+        targetPaper = persisted;
+      }
+
+      const targetSortedPages = [...targetPaper.pages].sort(
+        (a, b) => a.pageNumber - b.pageNumber
+      );
       const idToken = await user.getIdToken();
       const paperMeta = {
-        id: paper.id,
-        title: paper.title,
-        board: paper.board,
-        subject: paper.subject,
-        paperCode: paper.paperCode,
-        session: paper.session,
-        level: paper.level,
-        totalMarks: paper.totalMarks,
-        isCommunityShared: paper.isCommunityShared,
+        id: targetPaper.id,
+        title: targetPaper.title,
+        board: targetPaper.board,
+        subject: targetPaper.subject,
+        paperCode: targetPaper.paperCode,
+        session: targetPaper.session,
+        level: targetPaper.level,
+        totalMarks: targetPaper.totalMarks,
+        isCommunityShared: targetPaper.isCommunityShared,
       };
 
       const sampleImages = await Promise.all(
-        sortedPages
+        targetSortedPages
           .slice(0, 2)
           .map((p) => rasterizeImageToAiJpegDataUrl(p.originalImageUrl, 860))
       );
@@ -302,6 +330,7 @@ export function StudioView({
           paper: paperMeta,
           sampleImages,
           focusNote: focusNote.trim() || undefined,
+          aiModelPreference,
         }),
       });
 
@@ -309,11 +338,11 @@ export function StudioView({
         markSchemeSummary?: string;
         markSchemeSources?: MarkingSchemeSource[];
         error?: string;
-      }>(schemeRes, 'Failed to retrieve live marking scheme');
+      }>(schemeRes, 'Failed to generate AI marking scheme');
 
       if (!schemePayload.markSchemeSummary) {
         throw new Error(
-          schemePayload.error ?? 'Failed to retrieve live marking scheme.'
+          schemePayload.error ?? 'Failed to generate AI marking scheme.'
         );
       }
 
@@ -362,6 +391,7 @@ export function StudioView({
             markSchemeSummary,
             pages: batchPagesPayload,
             focusNote: focusNote.trim() || undefined,
+            aiModelPreference,
           }),
         });
 
@@ -385,17 +415,17 @@ export function StudioView({
       };
 
       const BATCH_SIZE = 2;
-      for (let start = 0; start < sortedPages.length; start += BATCH_SIZE) {
-        const slice = sortedPages.slice(start, start + BATCH_SIZE);
+      for (let start = 0; start < targetSortedPages.length; start += BATCH_SIZE) {
+        const slice = targetSortedPages.slice(start, start + BATCH_SIZE);
         const rangeLabel =
           slice.length === 1
             ? `page ${slice[0].pageNumber}`
             : `pages ${slice[0].pageNumber}–${slice[slice.length - 1].pageNumber}`;
 
         setCheckProgress({
-          stage: `AI Examiner checking ${rangeLabel} of ${sortedPages.length}...`,
+          stage: `AI Examiner checking ${rangeLabel} of ${targetSortedPages.length}...`,
           current: start,
-          total: sortedPages.length,
+          total: targetSortedPages.length,
         });
 
         let pageResults: Array<{
@@ -418,9 +448,9 @@ export function StudioView({
             pageResults = [];
             for (const singlePage of slice) {
               setCheckProgress({
-                stage: `Retrying page ${singlePage.pageNumber} of ${sortedPages.length} individually...`,
+                stage: `Retrying page ${singlePage.pageNumber} of ${targetSortedPages.length} individually...`,
                 current: start,
-                total: sortedPages.length,
+                total: targetSortedPages.length,
               });
               const singleRes = await runBatchApiCall([singlePage]);
               pageResults.push(...singleRes);
@@ -432,8 +462,8 @@ export function StudioView({
 
         setCheckProgress({
           stage: `Drawing examiner annotations on ${rangeLabel}...`,
-          current: Math.min(sortedPages.length, start + slice.length),
-          total: sortedPages.length,
+          current: Math.min(targetSortedPages.length, start + slice.length),
+          total: targetSortedPages.length,
         });
 
         for (const pageObj of slice) {
@@ -447,8 +477,8 @@ export function StudioView({
             annotations: result.annotations,
             scoreAwarded: result.pageScoreAwarded,
             scoreTotal: result.pageScoreTotal,
-            board: paper.board,
-            paperCode: paper.paperCode,
+            board: targetPaper.board,
+            paperCode: targetPaper.paperCode,
           });
 
           checkedPages.push({
@@ -468,15 +498,15 @@ export function StudioView({
 
       setCheckProgress({
         stage: `Saving all ${checkedPages.length} annotated pages to library...`,
-        current: sortedPages.length,
-        total: sortedPages.length,
+        current: targetSortedPages.length,
+        total: targetSortedPages.length,
       });
 
       const savedPaper = await saveFullPaperExaminerCheckToFirestore({
         uid: user.uid,
         displayName: user.displayName || user.email || 'MarkMate Member',
         subscription,
-        paper,
+        paper: targetPaper,
         checkedPages,
         markSchemeSummary,
         markSchemeSources,
@@ -555,9 +585,26 @@ export function StudioView({
 
     setChecking(true);
     try {
+      let targetPaper = paper;
+      if (isLocalDraftPaperId(targetPaper.id)) {
+        if (!onEnsureSavedPaper) {
+          throw new Error('Save this worksheet to your library before running AI Examiner.');
+        }
+        const persisted = await onEnsureSavedPaper();
+        if (!persisted) {
+          throw new Error('Could not save this draft before AI checking.');
+        }
+        targetPaper = persisted;
+      }
+
+      const targetPage =
+        targetPaper.pages.find((p) => p.pageNumber === currentPage.pageNumber) ??
+        targetPaper.pages[0] ??
+        currentPage;
+
       const [idToken, rasterJpeg] = await Promise.all([
         user.getIdToken(),
-        rasterizeImageToAiJpegDataUrl(currentPage.originalImageUrl, 960),
+        rasterizeImageToAiJpegDataUrl(targetPage.originalImageUrl, 960),
       ]);
 
       const res = await fetch('/api/examiner/check', {
@@ -569,19 +616,20 @@ export function StudioView({
         },
         body: JSON.stringify({
           paper: {
-            id: paper.id,
-            title: paper.title,
-            board: paper.board,
-            subject: paper.subject,
-            paperCode: paper.paperCode,
-            session: paper.session,
-            level: paper.level,
-            totalMarks: paper.totalMarks,
-            isCommunityShared: paper.isCommunityShared,
+            id: targetPaper.id,
+            title: targetPaper.title,
+            board: targetPaper.board,
+            subject: targetPaper.subject,
+            paperCode: targetPaper.paperCode,
+            session: targetPaper.session,
+            level: targetPaper.level,
+            totalMarks: targetPaper.totalMarks,
+            isCommunityShared: targetPaper.isCommunityShared,
           },
-          pageNumber: currentPage.pageNumber,
+          pageNumber: targetPage.pageNumber,
           rasterImageDataUrl: rasterJpeg,
           focusNote: focusNote.trim() || undefined,
+          aiModelPreference,
         }),
       });
 
@@ -593,7 +641,7 @@ export function StudioView({
         markSchemeSummary?: string;
         markSchemeSources?: MarkingSchemeSource[];
         error?: string;
-      }>(res, 'Failed to run examiner check and mark scheme search');
+      }>(res, 'Failed to run AI examiner check');
 
       if (
         !payload.annotations ||
@@ -602,25 +650,25 @@ export function StudioView({
         typeof payload.pageScoreTotal !== 'number'
       ) {
         throw new Error(
-          payload.error ?? 'Failed to run examiner check and mark scheme search.'
+          payload.error ?? 'Failed to run AI examiner check.'
         );
       }
 
       const annotatedDataUrl = await renderExaminerAnnotatedImage({
-        originalImageUrl: currentPage.originalImageUrl,
+        originalImageUrl: targetPage.originalImageUrl,
         annotations: payload.annotations,
         scoreAwarded: payload.pageScoreAwarded,
         scoreTotal: payload.pageScoreTotal,
-        board: paper.board,
-        paperCode: paper.paperCode,
+        board: targetPaper.board,
+        paperCode: targetPaper.paperCode,
       });
 
       const savedPaper = await saveExaminerCheckToFirestore({
         uid: user.uid,
         displayName: user.displayName || user.email || 'MarkMate Member',
         subscription,
-        paper,
-        pageNumber: currentPage.pageNumber,
+        paper: targetPaper,
+        pageNumber: targetPage.pageNumber,
         annotatedImageUrl: annotatedDataUrl,
         annotations: payload.annotations,
         criteria: payload.criteria,
@@ -647,7 +695,18 @@ export function StudioView({
     if (!paper) return;
     setLiking(true);
     try {
-      await onToggleLike(paper);
+      let target = paper;
+      if (isLocalDraftPaperId(target.id)) {
+        if (!user || !user.emailVerified) {
+          onRequireAuth();
+          return;
+        }
+        if (!onEnsureSavedPaper) return;
+        const saved = await onEnsureSavedPaper();
+        if (!saved) return;
+        target = saved;
+      }
+      await onToggleLike(target);
     } finally {
       setLiking(false);
     }
@@ -671,7 +730,17 @@ export function StudioView({
 
     setPostingComment(true);
     try {
-      await addPaperComment(user, currentProfile, paper, trimmed);
+      let target = paper;
+      if (isLocalDraftPaperId(target.id)) {
+        if (!onEnsureSavedPaper) {
+          setCommentError('Save this worksheet to library before commenting.');
+          return;
+        }
+        const saved = await onEnsureSavedPaper();
+        if (!saved) return;
+        target = saved;
+      }
+      await addPaperComment(user, currentProfile, target, trimmed);
       setCommentText('');
     } catch (err) {
       setCommentError(
@@ -696,39 +765,67 @@ export function StudioView({
     currentPage.annotatedImageUrl || currentPage.originalImageUrl;
 
   return (
-    <section aria-labelledby="studio-heading" className="space-y-5">
-      {/* Studio Header */}
-      <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-            <span className="font-medium text-slate-700">{paper.board}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono text-slate-700">{paper.paperCode}</span>
-            <span aria-hidden="true">·</span>
-            <span>{paper.level}</span>
-            <span aria-hidden="true">·</span>
-            <span>{paper.session}</span>
-            <span aria-hidden="true">·</span>
-            {paper.ownerId ? (
-              <button
-                type="button"
-                onClick={() => onOpenProfile(paper.ownerId!)}
-                aria-label={`View channel profile for ${paper.sharedBy}`}
-                className="font-medium text-slate-700 hover:text-blue-800 hover:underline transition-colors"
-              >
-                Shared by {paper.sharedBy}
-              </button>
-            ) : (
-              <span>Shared by {paper.sharedBy}</span>
-            )}
+    <section
+      aria-labelledby={embeddedHeader ? undefined : 'studio-heading'}
+      aria-label={embeddedHeader ? 'AI Examiner & Mark Scheme' : undefined}
+      className="space-y-5"
+    >
+      {/* Studio Header / Compact Embedded Sub-bar */}
+      <div
+        className={
+          embeddedHeader
+            ? 'flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5'
+            : 'flex flex-col gap-3 border-b border-slate-200 pb-4 lg:flex-row lg:items-end lg:justify-between'
+        }
+      >
+        {!embeddedHeader ? (
+          <div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+              <span className="font-medium text-slate-700">{paper.board}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-slate-700">{paper.paperCode}</span>
+              <span aria-hidden="true">·</span>
+              <span>{paper.level}</span>
+              <span aria-hidden="true">·</span>
+              <span>{paper.session}</span>
+              <span aria-hidden="true">·</span>
+              {paper.ownerId ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenProfile(paper.ownerId!)}
+                  aria-label={`View channel profile for ${paper.sharedBy}`}
+                  className="font-medium text-slate-700 hover:text-blue-800 hover:underline transition-colors"
+                >
+                  Shared by {paper.sharedBy}
+                </button>
+              ) : (
+                <span>Shared by {paper.sharedBy}</span>
+              )}
+            </div>
+            <h1
+              id="studio-heading"
+              className="mt-1 font-display text-xl font-bold tracking-tight text-slate-900"
+            >
+              {paper.title}
+            </h1>
           </div>
-          <h1
-            id="studio-heading"
-            className="mt-1 font-display text-xl font-bold tracking-tight text-slate-900"
-          >
-            {paper.title}
-          </h1>
-        </div>
+        ) : (
+          <div className="text-xs text-slate-600">
+            {isLocalDraftPaperId(paper.id)
+              ? 'Unsaved draft — click Check Entire PDF to auto-save and mark every page.'
+              : paper.ownerId ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenProfile(paper.ownerId!)}
+                  className="font-medium text-slate-700 hover:text-blue-800 hover:underline"
+                >
+                  Shared by {paper.sharedBy}
+                </button>
+              ) : (
+                <span>{paper.sharedBy}</span>
+              )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Compact 1-to-60 Page Navigator */}
@@ -926,7 +1023,7 @@ export function StudioView({
                 <p className="mt-4 font-display text-base font-semibold text-slate-900">
                   {checking
                     ? checkProgress?.stage ??
-                      'Searching live marking scheme & generating examiner annotations...'
+                      'Analyzing paper & generating examiner annotations...'
                     : 'Compositing examiner ink markings...'}
                 </p>
                 {checking && checkProgress && checkProgress.total > 0 && (
@@ -952,7 +1049,7 @@ export function StudioView({
                 )}
                 <p className="mt-2 max-w-md text-xs text-slate-500">
                   Checking {paper.board} {paper.paperCode} ({paper.session})
-                  via live web mark scheme search and marking every page.
+                  via the AI Examiner model and marking every page.
                 </p>
               </div>
             ) : viewMode === 'split' ? (
@@ -1009,13 +1106,13 @@ export function StudioView({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-900">
-                  AI Examiner Check &amp; Mark Scheme Search
+                  AI Examiner Check &amp; Mark Scheme
                 </h2>
                 <p className="mt-1 text-xs text-slate-600">
                   Checks all {sortedPages.length}{' '}
-                  {sortedPages.length === 1 ? 'page' : 'pages'} against official{' '}
-                  {paper.board} marking schemes, draws red-ink examiner
-                  annotations onto every page, and exports back as{' '}
+                  {sortedPages.length === 1 ? 'page' : 'pages'} using{' '}
+                  {paper.board} syllabus marking standards, draws red-ink
+                  examiner annotations onto every page, and exports back as{' '}
                   <span className="font-mono">.pdf</span>.
                 </p>
               </div>
@@ -1063,6 +1160,44 @@ export function StudioView({
                 placeholder="e.g. Verify integration limits in Q2 and domain check in Q1"
                 className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
               />
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <div className="text-[11px] font-medium text-slate-700">
+                Free AI Model Mode ($0 Wallet Safe)
+              </div>
+              <div
+                role="tablist"
+                aria-label="Free AI model selection"
+                className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg bg-slate-200/75 p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={aiModelPreference === 'auto-free'}
+                  onClick={() => setAiModelPreference('auto-free')}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    aiModelPreference === 'auto-free'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Auto Free ($0)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={aiModelPreference === 'deepseek-free'}
+                  onClick={() => setAiModelPreference('deepseek-free')}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    aiModelPreference === 'deepseek-free'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  DeepSeek Free + Vision
+                </button>
+              </div>
             </div>
 
             {errorMsg && (
@@ -1166,12 +1301,12 @@ export function StudioView({
             </div>
           </div>
 
-          {/* Web-Searched Marking Scheme Panel */}
+          {/* AI Marking Scheme Panel */}
           <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
             <div className="flex items-center gap-2">
-              <Globe className="h-4 w-4 text-blue-800" aria-hidden="true" />
+              <BookOpenCheck className="h-4 w-4 text-blue-800" aria-hidden="true" />
               <h2 className="font-display text-sm font-semibold text-slate-900">
-                Web-Grounded Marking Scheme
+                AI Marking Scheme Criteria
               </h2>
             </div>
 
@@ -1181,15 +1316,15 @@ export function StudioView({
               </p>
             ) : (
               <p className="text-xs text-slate-500">
-                Click Check Entire PDF above to retrieve live official marking
-                scheme criteria and examiner annotations across every page.
+                Click Check Entire PDF above to generate AI marking scheme
+                criteria and examiner annotations across every page.
               </p>
             )}
 
             {paper.markSchemeSources && paper.markSchemeSources.length > 0 && (
               <div className="border-t border-slate-100 pt-3 space-y-1.5">
                 <div className="text-xs font-medium text-slate-700">
-                  Verified Web Sources ({paper.markSchemeSources.length})
+                  Web Marking Scheme Sources ({paper.markSchemeSources.length})
                 </div>
                 <ul className="space-y-1">
                   {paper.markSchemeSources.map((src) => (

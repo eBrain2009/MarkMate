@@ -76,8 +76,8 @@ export function LibraryView({
         </h1>
         <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
           Browse Cambridge CAIE, Edexcel, AQA, OCR, and IB papers shared by
-          students and tutors, or open any script to generate web-grounded
-          examiner annotations.
+          students and tutors, or open any script to generate AI examiner
+          annotations.
         </p>
       </div>
 

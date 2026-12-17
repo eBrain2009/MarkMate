@@ -2,12 +2,10 @@ import type { User } from 'firebase/auth';
 import {
   BookOpen,
   CreditCard,
-  FileUp,
   LogIn,
   LogOut,
   Mic,
   PenTool,
-  PencilRuler,
   UserRound,
 } from 'lucide-react';
 import type { SubscriptionState } from '../types';
@@ -16,10 +14,8 @@ import { MarkMateLogo } from './MarkMateLogo';
 
 export type WorkspaceTab =
   | 'library'
-  | 'solving'
   | 'studio'
   | 'speaking'
-  | 'upload'
   | 'profile'
   | 'billing';
 
@@ -39,10 +35,8 @@ const NAV_ITEMS: ReadonlyArray<{
   icon: typeof BookOpen;
 }> = [
   { id: 'library', label: 'Shared Library', icon: BookOpen },
-  { id: 'solving', label: 'Solving', icon: PencilRuler },
   { id: 'studio', label: 'Paper Studio', icon: PenTool },
   { id: 'speaking', label: 'Speaking Lab', icon: Mic },
-  { id: 'upload', label: 'Upload PDF', icon: FileUp },
   { id: 'profile', label: 'My Channel', icon: UserRound },
   { id: 'billing', label: 'Plan & Usage', icon: CreditCard },
 ];
@@ -254,24 +248,20 @@ export function Sidebar({
         </div>
         <nav
           aria-label="Mobile workspace tabs"
-          className="mt-2 grid grid-cols-7 gap-0.5"
+          className="mt-2 grid grid-cols-5 gap-1"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             const mobileLabel =
               item.id === 'library'
                 ? 'Library'
-                : item.id === 'solving'
-                  ? 'Solving'
-                  : item.id === 'studio'
-                    ? 'Studio'
-                    : item.id === 'speaking'
-                      ? 'Speak'
-                      : item.id === 'upload'
-                        ? 'Upload'
-                        : item.id === 'profile'
-                          ? 'Channel'
-                          : 'Plan';
+                : item.id === 'studio'
+                  ? 'Studio'
+                  : item.id === 'speaking'
+                    ? 'Speak'
+                    : item.id === 'profile'
+                      ? 'Channel'
+                      : 'Plan';
             return (
               <button
                 key={item.id}

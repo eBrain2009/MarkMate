@@ -1,4 +1,5 @@
 import type {
+  AiModelPreference,
   ExaminerAnnotation,
   MarkingCriterion,
   MarkingSchemeSource,
@@ -9,9 +10,15 @@ import type {
   SpeakingTranscriptTurn,
 } from '../types.ts';
 import {
+  buildExamSearchQueries,
+  searchFreeWeb,
+} from '../utils/freeWebSearch.ts';
+import {
   buildMultimodalUserContent,
+  buildOpenRouterChatPayload,
   extractOpenRouterMessageText,
   extractSourcesFromOpenRouterAnnotations,
+  getOpenRouterModelCandidates,
   isValidInlineImageDataUrl,
   normalizeOpenRouterModel,
   OPENROUTER_API_URL,
@@ -79,7 +86,7 @@ function getOpenRouterConfig(env?: OpenRouterRuntimeEnv): {
   if (!apiKey || apiKey === 'MY_OPENROUTER_API_KEY') {
     throw new OpenRouterApiError(
       400,
-      'OPENROUTER_API_KEY is missing. Add your OpenRouter API key in Settings > Secrets to run Meta Muse Ember 1.1 examiner checks.'
+      'OPENROUTER_API_KEY is missing. Add your OpenRouter API key in Settings > Secrets to run free OpenRouter AI examiner checks.'
     );
   }
   const model = normalizeOpenRouterModel(resolved.OPENROUTER_MODEL);
@@ -155,43 +162,72 @@ async function withOpenRouterRetry<T>(fn: () => Promise<T>): Promise<T> {
   throw lastError;
 }
 
-async function callOpenRouterRaw(params: {
+function shouldTryNextModelCandidate(err: unknown): boolean {
+  if (err instanceof OpenRouterApiError) {
+    return (
+      err.status === 402 ||
+      err.status === 404 ||
+      err.status === 429 ||
+      err.status === 503
+    );
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.includes('402') ||
+    msg.includes('404') ||
+    msg.includes('429') ||
+    msg.includes('Insufficient credits') ||
+    msg.includes('No endpoints found')
+  );
+}
+
+function isOpenRouterWalletOrPluginError(err: unknown): boolean {
+  if (err instanceof OpenRouterApiError) {
+    if (err.status === 401) return false;
+    if (err.status === 402) return true;
+  }
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  if (msg.includes('401') || msg.includes('unauthorized') || msg.includes('user not found')) {
+    return false;
+  }
+  return (
+    msg.includes('402') ||
+    msg.includes('insufficient credits') ||
+    msg.includes('payment required') ||
+    msg.includes('plugin') ||
+    msg.includes('web search')
+  );
+}
+
+async function callOpenRouterSingleModel(params: {
+  model: string;
+  apiKey: string;
+  referer: string;
   messages: Array<{
     role: 'system' | 'user';
     content: string | OpenRouterContentPart[];
   }>;
-  useWebSearch?: boolean;
+  useWebPlugin?: boolean;
   responseFormat?: Record<string, unknown>;
   reasoningEffort?: 'low' | 'medium';
   maxTokens?: number;
-  env?: OpenRouterRuntimeEnv;
 }): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
-  const { apiKey, model, referer } = getOpenRouterConfig(params.env);
-
-  const body: Record<string, unknown> = {
-    model,
+  const body = buildOpenRouterChatPayload({
+    model: params.model,
     messages: params.messages,
-    temperature: 0.2,
-    max_tokens: params.maxTokens ?? 4096,
-  };
-
-  if (params.reasoningEffort) {
-    body.reasoning = { effort: params.reasoningEffort, exclude: true };
-  }
-  if (params.useWebSearch) {
-    body.plugins = [{ id: 'web', max_results: 5 }];
-  }
-  if (params.responseFormat) {
-    body.response_format = params.responseFormat;
-  }
+    useWebPlugin: params.useWebPlugin,
+    reasoningEffort: params.reasoningEffort,
+    responseFormat: params.responseFormat,
+    maxTokens: params.maxTokens,
+  });
 
   return withOpenRouterRetry(async () => {
     const res = await fetch(OPENROUTER_API_URL, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${params.apiKey}`,
         'Content-Type': 'application/json',
-        'HTTP-Referer': referer,
+        'HTTP-Referer': params.referer,
         'X-Title': 'MarkMate',
       },
       body: JSON.stringify(body),
@@ -234,44 +270,175 @@ async function callOpenRouterRaw(params: {
   });
 }
 
-async function callOpenRouterWebSearch(params: {
+async function callOpenRouterRaw(params: {
+  messages: Array<{
+    role: 'system' | 'user';
+    content: string | OpenRouterContentPart[];
+  }>;
+  useWebPlugin?: boolean;
+  responseFormat?: Record<string, unknown>;
+  reasoningEffort?: 'low' | 'medium';
+  maxTokens?: number;
+  aiModelPreference?: AiModelPreference;
+  requiresVision?: boolean;
+  env?: OpenRouterRuntimeEnv;
+}): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
+  const { apiKey, model, referer } = getOpenRouterConfig(params.env);
+  const candidates = getOpenRouterModelCandidates({
+    configuredModel: model,
+    preference: params.aiModelPreference,
+    requiresVision: params.requiresVision,
+  });
+
+  let lastError: unknown;
+  for (let i = 0; i < candidates.length; i++) {
+    const candidateModel = candidates[i];
+    try {
+      return await callOpenRouterSingleModel({
+        model: candidateModel,
+        apiKey,
+        referer,
+        messages: params.messages,
+        useWebPlugin: params.useWebPlugin,
+        responseFormat: params.responseFormat,
+        reasoningEffort: params.reasoningEffort,
+        maxTokens: params.maxTokens,
+      });
+    } catch (err) {
+      lastError = err;
+      if (err instanceof OpenRouterApiError && err.status === 401) {
+        throw err;
+      }
+      // If OpenRouter web plugin failed due to empty wallet (402) or plugin restriction,
+      // exit immediately so caller can drop the web plugin and continue without it.
+      if (params.useWebPlugin && isOpenRouterWalletOrPluginError(err)) {
+        throw err;
+      }
+      const hasMore = i < candidates.length - 1;
+      if (hasMore && shouldTryNextModelCandidate(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
+async function callOpenRouterWithOptionalImages(params: {
   content: string | OpenRouterContentPart[];
   textOnlyFallbackPrompt: string;
+  useWebPlugin?: boolean;
+  reasoningEffort?: 'low' | 'medium';
+  aiModelPreference?: AiModelPreference;
+  requiresVision?: boolean;
   env?: OpenRouterRuntimeEnv;
 }): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
   try {
     return await callOpenRouterRaw({
       messages: [{ role: 'user', content: params.content }],
-      useWebSearch: true,
-      reasoningEffort: 'low',
+      useWebPlugin: params.useWebPlugin,
+      reasoningEffort: params.reasoningEffort ?? 'low',
+      aiModelPreference: params.aiModelPreference,
+      requiresVision: params.requiresVision,
+      env: params.env,
+    });
+  } catch (err) {
+    if (params.useWebPlugin && isOpenRouterWalletOrPluginError(err)) {
+      throw err;
+    }
+    if (
+      typeof params.content !== 'string' &&
+      (!isNonRetryableOpenRouterError(err) ||
+        (err instanceof OpenRouterApiError &&
+          (err.status === 400 || err.status === 422)))
+    ) {
+      return callOpenRouterRaw({
+        messages: [{ role: 'user', content: params.textOnlyFallbackPrompt }],
+        useWebPlugin: params.useWebPlugin,
+        reasoningEffort: params.reasoningEffort ?? 'low',
+        aiModelPreference: params.aiModelPreference,
+        requiresVision: false,
+        env: params.env,
+      });
+    }
+    throw err;
+  }
+}
+
+async function callOpenRouterWithAlwaysOnWeb(params: {
+  buildPrompt: (webContext: string) => string;
+  imageDataUrls?: string[];
+  preferTextOnly?: boolean;
+  freeWebSearchQuery: {
+    query: string;
+    wikiQuery?: string;
+    keywords?: string[];
+    maxResults?: number;
+  };
+  reasoningEffort?: 'low' | 'medium';
+  aiModelPreference?: AiModelPreference;
+  env?: OpenRouterRuntimeEnv;
+}): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
+  const validImages = params.preferTextOnly ? [] : params.imageDataUrls ?? [];
+  const primaryPrompt = params.buildPrompt('');
+  const primaryContent =
+    validImages.length > 0
+      ? buildMultimodalUserContent({
+          text: primaryPrompt,
+          imageDataUrls: validImages,
+        })
+      : primaryPrompt;
+
+  try {
+    return await callOpenRouterWithOptionalImages({
+      content: primaryContent,
+      textOnlyFallbackPrompt: primaryPrompt,
+      useWebPlugin: true,
+      reasoningEffort: params.reasoningEffort,
+      aiModelPreference: params.aiModelPreference,
+      requiresVision: validImages.length > 0,
       env: params.env,
     });
   } catch (err) {
     if (err instanceof OpenRouterApiError && err.status === 401) {
       throw err;
     }
-    // Retry without web plugin if provider/account rejects paid web plugin (e.g. 400 or 402 on :free)
+
+    // OpenRouter web fetching failed (e.g. empty wallet 402 or web plugin unsupported):
+    // continue cleanly without OpenRouter web plugin, enriching with free public web search if reachable.
+    let freeSources: MarkingSchemeSource[] = [];
+    let webContext = '';
     try {
-      return await callOpenRouterRaw({
-        messages: [{ role: 'user', content: params.content }],
-        useWebSearch: false,
-        reasoningEffort: 'low',
-        env: params.env,
-      });
-    } catch (secondErr) {
-      if (
-        typeof params.content !== 'string' &&
-        !isNonRetryableOpenRouterError(secondErr)
-      ) {
-        return callOpenRouterRaw({
-          messages: [{ role: 'user', content: params.textOnlyFallbackPrompt }],
-          useWebSearch: true,
-          reasoningEffort: 'low',
-          env: params.env,
-        });
-      }
-      throw secondErr;
+      const webRes = await searchFreeWeb(params.freeWebSearchQuery);
+      freeSources = webRes.sources;
+      webContext = webRes.contextText;
+    } catch {
+      // Proceed cleanly with model-only inference if free web lookup is unavailable
     }
+
+    const fallbackPrompt = params.buildPrompt(webContext);
+    const fallbackContent =
+      validImages.length > 0
+        ? buildMultimodalUserContent({
+            text: fallbackPrompt,
+            imageDataUrls: validImages,
+          })
+        : fallbackPrompt;
+
+    const res = await callOpenRouterWithOptionalImages({
+      content: fallbackContent,
+      textOnlyFallbackPrompt: fallbackPrompt,
+      useWebPlugin: false,
+      reasoningEffort: params.reasoningEffort,
+      aiModelPreference: params.aiModelPreference,
+      requiresVision: validImages.length > 0,
+      env: params.env,
+    });
+
+    return {
+      text: res.text,
+      sources: res.sources.length > 0 ? res.sources : freeSources,
+    };
   }
 }
 
@@ -284,12 +451,22 @@ async function callOpenRouterStructuredJson<T>(params: {
   schema: Record<string, unknown>;
   context: string;
   reasoningEffort?: 'low' | 'medium';
+  aiModelPreference?: AiModelPreference;
+  requiresVision?: boolean;
   env?: OpenRouterRuntimeEnv;
 }): Promise<T> {
+  const jsonSystemMessage = {
+    role: 'system' as const,
+    content:
+      'Respond ONLY with a single valid JSON object matching the requested schema. Do not include markdown fences or commentary.',
+  };
+
   try {
     const res = await callOpenRouterRaw({
       messages: params.messages,
       reasoningEffort: params.reasoningEffort ?? 'low',
+      aiModelPreference: params.aiModelPreference,
+      requiresVision: params.requiresVision,
       env: params.env,
       responseFormat: {
         type: 'json_schema',
@@ -306,20 +483,32 @@ async function callOpenRouterStructuredJson<T>(params: {
       err instanceof OpenRouterApiError &&
       (err.status === 400 || err.status === 422)
     ) {
-      const res = await callOpenRouterRaw({
-        messages: [
-          ...params.messages,
-          {
-            role: 'system',
-            content:
-              'Respond ONLY with a single valid JSON object matching the requested schema. Do not include markdown fences or commentary.',
-          },
-        ],
-        reasoningEffort: params.reasoningEffort ?? 'low',
-        env: params.env,
-        responseFormat: { type: 'json_object' },
-      });
-      return parseOpenRouterJson<T>(res.text, params.context);
+      try {
+        const res = await callOpenRouterRaw({
+          messages: [...params.messages, jsonSystemMessage],
+          reasoningEffort: params.reasoningEffort ?? 'low',
+          aiModelPreference: params.aiModelPreference,
+          requiresVision: params.requiresVision,
+          env: params.env,
+          responseFormat: { type: 'json_object' },
+        });
+        return parseOpenRouterJson<T>(res.text, params.context);
+      } catch (secondErr) {
+        if (
+          secondErr instanceof OpenRouterApiError &&
+          (secondErr.status === 400 || secondErr.status === 422)
+        ) {
+          const res = await callOpenRouterRaw({
+            messages: [...params.messages, jsonSystemMessage],
+            reasoningEffort: params.reasoningEffort ?? 'low',
+            aiModelPreference: params.aiModelPreference,
+            requiresVision: params.requiresVision,
+            env: params.env,
+          });
+          return parseOpenRouterJson<T>(res.text, params.context);
+        }
+        throw secondErr;
+      }
     }
     throw err;
   }
@@ -482,43 +671,51 @@ export async function runExaminerCheckWithWebSearch(params: {
   pageNumber: number;
   pageImageDataUrl: string;
   focusNote?: string;
+  aiModelPreference?: AiModelPreference;
   env?: OpenRouterRuntimeEnv;
 }): Promise<ExaminerCheckResult> {
   const query = buildMarkSchemeQuery(params.paper, params.pageNumber);
+  const queries = buildExamSearchQueries(params.paper);
+  const preferTextForDeepSeek = params.aiModelPreference === 'deepseek-free';
 
-  const searchPrompt = [
-    `Search for the official marking scheme and examiner report for this past exam paper:`,
-    `Board: ${params.paper.board}`,
-    `Qualification: ${params.paper.level}`,
-    `Subject: ${params.paper.subject}`,
-    `Paper Code: ${params.paper.paperCode}`,
-    `Session: ${params.paper.session}`,
-    `Page: ${params.pageNumber}`,
-    `Search query hint: ${query}`,
-    params.focusNote ? `Student focus note: ${params.focusNote}` : '',
-    `Provide the official mark allocation codes (e.g. M1, A1, B1, C1), key required steps, acceptable alternative methods, and common examiner deductions for the questions shown.`,
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const searchContent = buildMultimodalUserContent({
-    text: searchPrompt,
+  const schemeRes = await callOpenRouterWithAlwaysOnWeb({
+    buildPrompt: (webContext) =>
+      [
+        `You are a senior ${params.paper.board} examiner preparing the marking scheme criteria from syllabus standards${webContext ? ' and retrieved web search references' : ''}:`,
+        `Board: ${params.paper.board}`,
+        `Qualification: ${params.paper.level}`,
+        `Subject: ${params.paper.subject}`,
+        `Paper Code: ${params.paper.paperCode}`,
+        `Session: ${params.paper.session}`,
+        `Page: ${params.pageNumber}`,
+        `Paper Reference: ${query}`,
+        params.focusNote ? `Student focus note: ${params.focusNote}` : '',
+        webContext
+          ? `--- WEB SEARCH REFERENCES ---\n${webContext}\n--- END WEB REFERENCES ---`
+          : '',
+        `Provide concise, accurate marking scheme criteria covering mark allocation codes (e.g. M1, A1, B1, C1), key required steps, acceptable alternative methods, and common examiner deductions for the questions on this page.`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
     imageDataUrls: [params.pageImageDataUrl],
-  });
-
-  const searchRes = await callOpenRouterWebSearch({
-    content: searchContent,
-    textOnlyFallbackPrompt: searchPrompt,
+    preferTextOnly: preferTextForDeepSeek,
+    freeWebSearchQuery: {
+      query: queries.webQuery,
+      wikiQuery: queries.wikiQuery,
+      keywords: queries.keywords,
+      maxResults: 5,
+    },
+    aiModelPreference: params.aiModelPreference,
     env: params.env,
   });
 
   const markSchemeSummary =
-    searchRes.text ||
-    `Marking guidance retrieved for ${params.paper.board} ${params.paper.paperCode}.`;
+    schemeRes.text ||
+    `AI Examiner marking criteria prepared for ${params.paper.board} ${params.paper.paperCode}.`;
 
   const annotationPrompt = [
     `You are a senior ${params.paper.board} examiner marking page ${params.pageNumber} of ${params.paper.subject} (${params.paper.paperCode}, ${params.paper.session}).`,
-    `Use the following retrieved marking scheme guidance to mark every question and student working visible on this page:`,
+    `Use the following marking scheme guidance to mark every question and student working visible on this page:`,
     `--- MARKING SCHEME ---`,
     markSchemeSummary,
     `--- END MARKING SCHEME ---`,
@@ -547,6 +744,8 @@ export async function runExaminerCheckWithWebSearch(params: {
     schema: SINGLE_PAGE_ANNOTATION_SCHEMA,
     context: 'generating examiner annotations',
     reasoningEffort: 'medium',
+    aiModelPreference: params.aiModelPreference,
+    requiresVision: true,
     env: params.env,
   });
 
@@ -567,7 +766,7 @@ export async function runExaminerCheckWithWebSearch(params: {
 
   return {
     markSchemeSummary,
-    markSchemeSources: searchRes.sources,
+    markSchemeSources: schemeRes.sources,
     annotations,
     criteria,
     pageScoreAwarded: score.awarded,
@@ -579,46 +778,56 @@ export async function searchPaperMarkScheme(params: {
   paper: PastPaper;
   sampleImages?: string[];
   focusNote?: string;
+  aiModelPreference?: AiModelPreference;
   env?: OpenRouterRuntimeEnv;
 }): Promise<{
   markSchemeSummary: string;
   markSchemeSources: MarkingSchemeSource[];
 }> {
   const query = buildMarkSchemeQuery(params.paper, 1);
+  const queries = buildExamSearchQueries(params.paper);
+  const sampleImages = (params.sampleImages ?? []).slice(0, 2);
+  const preferTextForDeepSeek =
+    params.aiModelPreference === 'deepseek-free' || sampleImages.length === 0;
 
-  const searchPrompt = [
-    `Search the web for the official marking scheme and examiner report for this entire past exam paper:`,
-    `Board: ${params.paper.board}`,
-    `Qualification: ${params.paper.level}`,
-    `Subject: ${params.paper.subject}`,
-    `Paper Code: ${params.paper.paperCode}`,
-    `Session: ${params.paper.session}`,
-    `Total Marks: ${params.paper.totalMarks}`,
-    `Search query hint: ${query}`,
-    params.focusNote ? `Candidate focus note: ${params.focusNote}` : '',
-    `Provide a comprehensive official marking scheme summary covering mark allocation codes (M1, A1, B1, C1, AO1/AO2/AO3), key required method steps across questions, acceptable alternatives, and common examiner deductions.`,
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const searchContent = buildMultimodalUserContent({
-    text: searchPrompt,
-    imageDataUrls: (params.sampleImages ?? []).slice(0, 2),
-  });
-
-  const searchRes = await callOpenRouterWebSearch({
-    content: searchContent,
-    textOnlyFallbackPrompt: searchPrompt,
+  const schemeRes = await callOpenRouterWithAlwaysOnWeb({
+    buildPrompt: (webContext) =>
+      [
+        `You are a senior ${params.paper.board} examiner preparing the marking scheme criteria from syllabus standards${webContext ? ' and retrieved web search references' : ''}:`,
+        `Board: ${params.paper.board}`,
+        `Qualification: ${params.paper.level}`,
+        `Subject: ${params.paper.subject}`,
+        `Paper Code: ${params.paper.paperCode}`,
+        `Session: ${params.paper.session}`,
+        `Total Marks: ${params.paper.totalMarks}`,
+        `Paper Reference: ${query}`,
+        params.focusNote ? `Candidate focus note: ${params.focusNote}` : '',
+        webContext
+          ? `--- WEB SEARCH REFERENCES ---\n${webContext}\n--- END WEB REFERENCES ---`
+          : '',
+        `Provide a structured marking scheme summary covering mark allocation codes (M1, A1, B1, C1, AO1/AO2/AO3), key required method steps for the questions, acceptable alternatives, and common examiner deductions.`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    imageDataUrls: sampleImages,
+    preferTextOnly: preferTextForDeepSeek,
+    freeWebSearchQuery: {
+      query: queries.webQuery,
+      wikiQuery: queries.wikiQuery,
+      keywords: queries.keywords,
+      maxResults: 5,
+    },
+    aiModelPreference: params.aiModelPreference,
     env: params.env,
   });
 
   const markSchemeSummary =
-    searchRes.text ||
-    `Marking guidance retrieved for ${params.paper.board} ${params.paper.paperCode}.`;
+    schemeRes.text ||
+    `AI Examiner marking criteria prepared for ${params.paper.board} ${params.paper.paperCode}.`;
 
   return {
     markSchemeSummary,
-    markSchemeSources: searchRes.sources,
+    markSchemeSources: schemeRes.sources,
   };
 }
 
@@ -627,6 +836,7 @@ export async function annotatePaperPageBatch(params: {
   markSchemeSummary: string;
   pages: Array<{ pageNumber: number; pageImageDataUrl: string }>;
   focusNote?: string;
+  aiModelPreference?: AiModelPreference;
   env?: OpenRouterRuntimeEnv;
 }): Promise<BatchPageAnnotationResult[]> {
   if (params.pages.length === 0) return [];
@@ -634,7 +844,7 @@ export async function annotatePaperPageBatch(params: {
   const pageNumbersList = params.pages.map((p) => p.pageNumber).join(', ');
   const instructionText = [
     `You are a senior ${params.paper.board} examiner marking pages [${pageNumbersList}] of ${params.paper.subject} (${params.paper.paperCode}, ${params.paper.session}).`,
-    `Use this official retrieved marking scheme guidance to mark every question and student working visible on EACH page image provided below:`,
+    `Use this AI-prepared marking scheme guidance to mark every question and student working visible on EACH page image provided below:`,
     `--- MARKING SCHEME ---`,
     params.markSchemeSummary.slice(0, 3600),
     `--- END MARKING SCHEME ---`,
@@ -684,6 +894,8 @@ export async function annotatePaperPageBatch(params: {
     schema: BATCH_ANNOTATION_SCHEMA,
     context: 'annotating page batch',
     reasoningEffort: 'low',
+    aiModelPreference: params.aiModelPreference,
+    requiresVision: true,
     env: params.env,
   });
 
@@ -731,41 +943,48 @@ export async function prepareEnglishSpeakingScript(params: {
   examBoardId: SpeakingExamBoardId;
   topicHint?: string;
   customScriptText?: string;
+  aiModelPreference?: AiModelPreference;
   env?: OpenRouterRuntimeEnv;
 }): Promise<SpeakingExamScript> {
   const preset = getSpeakingPreset(params.examBoardId);
   const cleanTopic = (params.topicHint ?? '').trim().slice(0, 140);
   const cleanCustom = (params.customScriptText ?? '').trim().slice(0, 4000);
 
-  const searchPrompt = cleanCustom
+  let freeSources: MarkingSchemeSource[] = [];
+  let webContext = '';
+  try {
+    const webRes = await searchFreeWeb({
+      query: `${preset.label} ${preset.examCode} English speaking cue card rubric ${cleanTopic || preset.defaultTopicHint}`,
+      wikiQuery: `${preset.label} speaking exam`,
+      maxResults: 4,
+    });
+    freeSources = webRes.sources;
+    webContext = webRes.contextText;
+  } catch {
+    // Optional web enrichment
+  }
+
+  const generationPrompt = cleanCustom
     ? [
-        `Search the official ${preset.label} (${preset.examCode}) English speaking assessment specification and public marking descriptors.`,
-        `Query hint: ${preset.searchQueryHint}`,
-        `Also review this candidate/teacher-supplied speaking script verbatim to map it cleanly into authentic Part 1 / Part 2 / Part 3 exam stages:`,
+        `Prepare a ready-to-conduct ${preset.label} (${preset.examCode}) English speaking script directly from the user's supplied script text.`,
+        `STRICT LANGUAGE RULE: Every single question, cue card prompt, bullet point, and title MUST be in natural Standard English.`,
+        webContext ? `Reference links:\n${webContext}` : '',
+        `Preserve the user's supplied speaking script wording faithfully while organizing it into Part 1 warmup questions, a Part 2 cue card with bullets, and Part 3 discussion questions:`,
         cleanCustom,
-      ].join('\n\n')
+      ]
+        .filter(Boolean)
+        .join('\n\n')
     : [
-        `Search for an authentic, real past-paper English speaking examination prompt / assessment card / cue card and examiner follow-up questions for:`,
+        `You are a senior ${preset.label} (${preset.examCode}) English speaking examiner.`,
+        `Generate an authentic past-paper style English speaking examination script for ${preset.label}:`,
         `Exam Board: ${preset.label} (${preset.examCode})`,
         `Topic Focus: ${cleanTopic || preset.defaultTopicHint}`,
-        `Search hint: ${preset.searchQueryHint}`,
-        `CRITICAL: Strictly English speaking exam materials only. Provide real examiner warm-up questions (Part 1), the candidate cue card / assessment card prompt with bullet points (Part 2), and analytical follow-up discussion prompts (Part 3), plus official rubric notes.`,
-      ].join('\n');
-
-  const grounded = await callOpenRouterWebSearch({
-    content: searchPrompt,
-    textOnlyFallbackPrompt: searchPrompt,
-    env: params.env,
-  });
-
-  const structurePrompt = [
-    `Convert the retrieved English speaking exam material into a clean, ready-to-conduct ${preset.label} (${preset.examCode}) oral script.`,
-    `STRICT LANGUAGE RULE: Every single question, cue card prompt, bullet point, and title MUST be in natural Standard English.`,
-    cleanCustom
-      ? `Preserve the user's supplied speaking script wording faithfully:\n${cleanCustom}\n`
-      : `Requested topic focus: ${cleanTopic || preset.defaultTopicHint}`,
-    `Retrieved exam reference:\n${grounded.text || preset.searchQueryHint}`,
-  ].join('\n\n');
+        webContext ? `Free web reference snippets:\n${webContext}` : '',
+        `CRITICAL: Strictly English speaking exam materials only. Every single question, cue card prompt, bullet point, and title MUST be in natural Standard English.`,
+        `Provide Part 1 examiner warm-up questions, the Part 2 candidate cue card with 3-4 bullet points, and Part 3 analytical follow-up discussion questions.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
 
   const parsed = await callOpenRouterStructuredJson<{
     topicTitle?: string;
@@ -774,11 +993,13 @@ export async function prepareEnglishSpeakingScript(params: {
     part2Bullets?: string[];
     part3Discussion?: string[];
   }>({
-    messages: [{ role: 'user', content: structurePrompt }],
+    messages: [{ role: 'user', content: generationPrompt }],
     schemaName: 'speaking_exam_script',
     schema: SPEAKING_SCRIPT_SCHEMA,
     context: 'formatting speaking script',
     reasoningEffort: 'low',
+    aiModelPreference: params.aiModelPreference,
+    requiresVision: false,
     env: params.env,
   });
 
@@ -834,7 +1055,7 @@ export async function prepareEnglishSpeakingScript(params: {
           ],
     rubricCriteria: preset.rubricCriteria,
     totalMarks: preset.totalMarks,
-    sources: grounded.sources,
+    sources: freeSources,
     isCustom: Boolean(cleanCustom),
   };
 }

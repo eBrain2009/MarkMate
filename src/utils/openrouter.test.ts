@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildMultimodalUserContent,
+  buildOpenRouterChatPayload,
   classifySafeApiError,
   DEFAULT_OPENROUTER_MODEL,
   extractOpenRouterMessageText,
   extractSourcesFromOpenRouterAnnotations,
+  getOpenRouterModelCandidates,
   normalizeOpenRouterModel,
   parseOpenRouterJson,
   sanitizeSecretValue,
@@ -17,17 +19,63 @@ test('sanitizeSecretValue strips surrounding whitespace and quotes', () => {
   assert.equal(sanitizeSecretValue(undefined), '');
 });
 
-test('normalizeOpenRouterModel resolves Meta Muse Ember 1.1 canonical slug', () => {
+test('normalizeOpenRouterModel resolves free router default and strips :online', () => {
   assert.equal(normalizeOpenRouterModel(undefined), DEFAULT_OPENROUTER_MODEL);
-  assert.equal(normalizeOpenRouterModel(''), 'meta/muse-ember-1.1:free');
+  assert.equal(normalizeOpenRouterModel(''), 'openrouter/free');
   assert.equal(
     normalizeOpenRouterModel('meta/muse-ember-1.1'),
-    'meta/muse-ember-1.1:free'
+    'openrouter/free'
   );
   assert.equal(
-    normalizeOpenRouterModel('  "meta/muse-ember"  '),
-    'meta/muse-ember'
+    normalizeOpenRouterModel('meta/muse-ember-1.1:online'),
+    'openrouter/free'
   );
+  assert.equal(
+    normalizeOpenRouterModel('openai/gpt-4o:online'),
+    'openai/gpt-4o'
+  );
+  assert.equal(
+    normalizeOpenRouterModel('  "google/gemma-4-31b-it:free"  '),
+    'google/gemma-4-31b-it:free'
+  );
+});
+
+test('getOpenRouterModelCandidates orders DeepSeek free candidates with verified free fallbacks', () => {
+  const dsText = getOpenRouterModelCandidates({
+    preference: 'deepseek-free',
+    requiresVision: false,
+  });
+  assert.equal(dsText[0], 'deepseek/deepseek-r1-0528:free');
+  assert.ok(dsText.includes('openrouter/free'));
+
+  const autoVision = getOpenRouterModelCandidates({
+    preference: 'auto-free',
+    requiresVision: true,
+  });
+  assert.equal(autoVision[0], 'google/gemma-4-31b-it:free');
+  assert.ok(autoVision.includes('nvidia/nemotron-3.5-super-vl:free'));
+  assert.ok(autoVision.includes('openrouter/free'));
+});
+
+test('buildOpenRouterChatPayload omits web plugins by default and attaches web plugin when requested', () => {
+  const modelOnly = buildOpenRouterChatPayload({
+    model: 'google/gemma-4-31b-it:free:online',
+    messages: [{ role: 'user', content: 'Grade this past paper page.' }],
+    reasoningEffort: 'low',
+    maxTokens: 2048,
+  });
+
+  assert.equal(modelOnly.model, 'google/gemma-4-31b-it:free');
+  assert.equal('plugins' in modelOnly, false);
+  assert.deepEqual(modelOnly.reasoning, { effort: 'low', exclude: true });
+  assert.equal(modelOnly.max_tokens, 2048);
+
+  const webEnabled = buildOpenRouterChatPayload({
+    model: 'openrouter/free',
+    messages: [{ role: 'user', content: 'Find Edexcel WPH11/01 mark scheme.' }],
+    useWebPlugin: true,
+  });
+  assert.deepEqual(webEnabled.plugins, [{ id: 'web', max_results: 4 }]);
 });
 
 test('extractSourcesFromOpenRouterAnnotations filters valid HTTP(S) citations and deduplicates', () => {

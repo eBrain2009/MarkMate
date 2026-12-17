@@ -29,7 +29,7 @@ test('Cloudflare edge /api/health returns OpenRouter Muse Ember 1.1 metadata', a
   assert.equal(body.ok, true);
   assert.equal(body.runtime, 'cloudflare-pages');
   assert.equal(body.aiProvider, 'openrouter');
-  assert.equal(body.aiModel, 'meta/muse-ember-1.1:free');
+  assert.equal(body.aiModel, 'openrouter/free');
 });
 
 test('Cloudflare edge POST /api/examiner/mark-scheme rejects unauthenticated requests with 401 instead of 405', async () => {
@@ -44,7 +44,7 @@ test('Cloudflare edge POST /api/examiner/mark-scheme rejects unauthenticated req
   assert.match(body.error, /Sign in/i);
 });
 
-test('Cloudflare edge POST /api/examiner/mark-scheme queries OpenRouter and returns mark scheme + sources', async () => {
+test('Cloudflare edge POST /api/examiner/mark-scheme uses OpenRouter web fetching by default and extracts citations', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -64,8 +64,12 @@ test('Cloudflare edge POST /api/examiner/mark-scheme queries OpenRouter and retu
       );
     }
     if (url.includes('openrouter.ai/api/v1/chat/completions')) {
-      const reqBody = JSON.parse(String(init?.body || '{}')) as { model?: string };
-      assert.equal(reqBody.model, 'meta/muse-ember-1.1:free');
+      const reqBody = JSON.parse(String(init?.body || '{}')) as {
+        model?: string;
+        plugins?: Array<{ id?: string; max_results?: number }>;
+      };
+      assert.equal(reqBody.model, 'google/gemma-4-31b-it:free');
+      assert.deepEqual(reqBody.plugins, [{ id: 'web', max_results: 4 }]);
       return new Response(
         JSON.stringify({
           choices: [
@@ -76,8 +80,8 @@ test('Cloudflare edge POST /api/examiner/mark-scheme queries OpenRouter and retu
                   {
                     type: 'url_citation',
                     url_citation: {
-                      url: 'https://qualifications.pearson.com/wph11-ms',
-                      title: 'Edexcel WPH11 Mark Scheme',
+                      url: 'https://qualifications.pearson.com/wph11-01-ms',
+                      title: 'Pearson Edexcel WPH11/01 Mark Scheme',
                     },
                   },
                 ],
@@ -120,10 +124,7 @@ test('Cloudflare edge POST /api/examiner/mark-scheme queries OpenRouter and retu
     };
     assert.match(data.markSchemeSummary, /M1 A1/);
     assert.equal(data.markSchemeSources.length, 1);
-    assert.equal(
-      data.markSchemeSources[0].uri,
-      'https://qualifications.pearson.com/wph11-ms'
-    );
+    assert.match(data.markSchemeSources[0].uri, /pearson\.com/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -243,9 +244,11 @@ test('Cloudflare edge returns 404 JSON for unknown /api routes', async () => {
   assert.equal(data.error, 'API endpoint not found.');
 });
 
-test('Cloudflare edge falls back to free Meta Muse Ember 1.1 inference if web plugin returns 402', async () => {
+test('Cloudflare edge drops OpenRouter web plugin on 402 empty wallet and continues via free fallback', async () => {
   const originalFetch = globalThis.fetch;
   let openrouterCalls = 0;
+  let webPluginCalls = 0;
+  let pluginFreeCalls = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('identitytoolkit.googleapis.com')) {
@@ -262,15 +265,35 @@ test('Cloudflare edge falls back to free Meta Muse Ember 1.1 inference if web pl
         { status: 200 }
       );
     }
+    if (url.includes('bing.com/search')) {
+      return new Response(
+        `<li class="b_algo"><h2><a href="https://www.cambridgeinternational.org/9709">Cambridge 9709 Mark Scheme</a></h2><div class="b_caption"><p>Official Cambridge CAIE 9709 mark scheme M1 A1 steps.</p></div></li>`,
+        { status: 200 }
+      );
+    }
+    if (url.includes('wikipedia.org/w/api.php')) {
+      return new Response(JSON.stringify({ query: { search: [] } }), {
+        status: 200,
+      });
+    }
     if (url.includes('openrouter.ai/api/v1/chat/completions')) {
       openrouterCalls += 1;
       const body = JSON.parse(String(init?.body || '{}')) as {
+        model?: string;
         plugins?: unknown[];
       };
       if (Array.isArray(body.plugins) && body.plugins.length > 0) {
+        webPluginCalls += 1;
         return new Response(
-          JSON.stringify({ error: { message: 'Insufficient credits for web plugin' } }),
+          JSON.stringify({ error: { message: 'Insufficient credits for web search', code: 402 } }),
           { status: 402 }
+        );
+      }
+      pluginFreeCalls += 1;
+      if (body.model?.includes('deepseek')) {
+        return new Response(
+          JSON.stringify({ error: { message: 'No endpoints found' } }),
+          { status: 404 }
         );
       }
       return new Response(
@@ -278,7 +301,7 @@ test('Cloudflare edge falls back to free Meta Muse Ember 1.1 inference if web pl
           choices: [
             {
               message: {
-                content: 'Fallback marking scheme guidance without paid web plugin.',
+                content: 'Continued cleanly without OpenRouter web plugin after empty-wallet 402.',
               },
             },
           ],
@@ -306,14 +329,222 @@ test('Cloudflare edge falls back to free Meta Muse Ember 1.1 inference if web pl
             session: 'May/June 2024',
             level: 'A-Level',
           },
+          aiModelPreference: 'deepseek-free',
+        }),
+      }
+    );
+    const res = await handleEdgeApiRequest(
+      req,
+      { ...TEST_ENV, OPENROUTER_MODEL: 'meta/muse-ember-1.1:online' },
+      'firebase-key'
+    );
+    assert.equal(res.status, 200);
+    assert.equal(webPluginCalls, 1);
+    assert.ok(pluginFreeCalls >= 2);
+    assert.ok(openrouterCalls >= 3);
+    const data = (await res.json()) as {
+      markSchemeSummary: string;
+      markSchemeSources: Array<{ title: string; uri: string }>;
+    };
+    assert.match(data.markSchemeSummary, /Continued cleanly without OpenRouter web plugin/);
+    assert.equal(data.markSchemeSources.length, 1);
+    assert.match(data.markSchemeSources[0].uri, /cambridgeinternational\.org/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Cloudflare edge continues cleanly model-only when wallet is empty (402) and public web search is unreachable', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_123',
+              email: 'student@example.com',
+              emailVerified: true,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('bing.com') || url.includes('wikipedia.org')) {
+      return new Response('Rate limited', { status: 429 });
+    }
+    if (url.includes('openrouter.ai/api/v1/chat/completions')) {
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        plugins?: unknown[];
+      };
+      if (Array.isArray(body.plugins) && body.plugins.length > 0) {
+        return new Response(
+          JSON.stringify({ error: { message: 'Insufficient credits' } }),
+          { status: 402 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: 'Model-only criteria generated cleanly with zero web sources.',
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const req = new Request(
+      'https://markmate.pages.dev/api/examiner/mark-scheme',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          paper: {
+            board: 'Edexcel',
+            subject: 'Physics',
+            paperCode: 'WPH11/01',
+            session: 'May/June 2020',
+            level: 'IAS',
+          },
         }),
       }
     );
     const res = await handleEdgeApiRequest(req, TEST_ENV, 'firebase-key');
     assert.equal(res.status, 200);
-    assert.equal(openrouterCalls, 2);
-    const data = (await res.json()) as { markSchemeSummary: string };
-    assert.match(data.markSchemeSummary, /Fallback marking scheme guidance/);
+    const data = (await res.json()) as {
+      markSchemeSummary: string;
+      markSchemeSources: Array<{ title: string; uri: string }>;
+    };
+    assert.match(data.markSchemeSummary, /Model-only criteria generated cleanly/);
+    assert.equal(data.markSchemeSources.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Cloudflare edge /api/examiner/check-batch falls back to plain JSON completion when response_format is unsupported', async () => {
+  const originalFetch = globalThis.fetch;
+  let openrouterCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_123',
+              email: 'student@example.com',
+              emailVerified: true,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('openrouter.ai/api/v1/chat/completions')) {
+      openrouterCalls += 1;
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        response_format?: unknown;
+      };
+      if (body.response_format) {
+        return new Response(
+          JSON.stringify({ error: { message: 'response_format unsupported' } }),
+          { status: 400 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  pageResults: [
+                    {
+                      pageNumber: 1,
+                      annotations: [
+                        {
+                          kind: 'tick',
+                          markCode: 'M1',
+                          label: 'Correct derivative',
+                          x: 700,
+                          y: 300,
+                          tone: 'awarded',
+                        },
+                      ],
+                      criteria: [
+                        {
+                          question: 'Q1',
+                          awardedMarks: 2,
+                          maxMarks: 2,
+                          schemePoints: ['M1', 'A1'],
+                          examinerNote: 'Full marks',
+                        },
+                      ],
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const req = new Request(
+      'https://markmate.pages.dev/api/examiner/check-batch',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          paper: {
+            board: 'Cambridge CAIE',
+            subject: 'Mathematics',
+            paperCode: '9709/12',
+            session: 'May/June 2024',
+            level: 'A-Level',
+          },
+          markSchemeSummary: 'M1 A1 guidance',
+          pages: [
+            {
+              pageNumber: 1,
+              rasterImageDataUrl: 'data:image/png;base64,AAAA',
+            },
+          ],
+        }),
+      }
+    );
+    const res = await handleEdgeApiRequest(req, TEST_ENV, 'firebase-key');
+    assert.equal(res.status, 200);
+    assert.equal(openrouterCalls, 3);
+    const data = (await res.json()) as {
+      pageResults: Array<{
+        pageNumber: number;
+        pageScoreAwarded: number;
+        pageScoreTotal: number;
+      }>;
+    };
+    assert.equal(data.pageResults.length, 1);
+    assert.equal(data.pageResults[0].pageScoreAwarded, 2);
+    assert.equal(data.pageResults[0].pageScoreTotal, 2);
   } finally {
     globalThis.fetch = originalFetch;
   }

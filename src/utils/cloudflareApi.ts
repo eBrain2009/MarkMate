@@ -6,6 +6,7 @@ import {
   searchPaperMarkScheme,
 } from '../server/openrouterService.ts';
 import type {
+  AiModelPreference,
   ExamBoard,
   PastPaper,
   SpeakingExamBoardId,
@@ -871,6 +872,7 @@ export async function handleEdgeApiRequest(
       paper?: Partial<PastPaper>;
       sampleImages?: unknown;
       focusNote?: unknown;
+      aiModelPreference?: unknown;
     }>(request);
 
     if (!body?.paper) {
@@ -885,19 +887,22 @@ export async function handleEdgeApiRequest(
       typeof body.focusNote === 'string'
         ? body.focusNote.trim().slice(0, 300)
         : undefined;
+    const aiModelPreference: AiModelPreference =
+      body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
 
     try {
       const result = await searchPaperMarkScheme({
         paper: paperStub,
         sampleImages,
         focusNote,
+        aiModelPreference,
         env,
       });
       return jsonResponse(result);
     } catch (err) {
       const { status, message } = classifySafeApiError(
         err,
-        'Mark scheme search failed while querying OpenRouter AI.'
+        'Mark scheme generation failed while querying OpenRouter AI.'
       );
       return jsonResponse({ error: message }, status);
     }
@@ -923,6 +928,7 @@ export async function handleEdgeApiRequest(
       markSchemeSummary?: unknown;
       pages?: Array<{ pageNumber?: unknown; rasterImageDataUrl?: unknown }>;
       focusNote?: unknown;
+      aiModelPreference?: unknown;
     }>(request);
 
     if (!body?.paper || !Array.isArray(body.pages) || body.pages.length === 0) {
@@ -964,6 +970,8 @@ export async function handleEdgeApiRequest(
       typeof body.focusNote === 'string'
         ? body.focusNote.trim().slice(0, 300)
         : undefined;
+    const aiModelPreference: AiModelPreference =
+      body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
 
     try {
       const pageResults = await annotatePaperPageBatch({
@@ -971,6 +979,7 @@ export async function handleEdgeApiRequest(
         markSchemeSummary,
         pages: validPages,
         focusNote,
+        aiModelPreference,
         env,
       });
       return jsonResponse({ pageResults });
@@ -1003,6 +1012,7 @@ export async function handleEdgeApiRequest(
       pageNumber?: unknown;
       rasterImageDataUrl?: unknown;
       focusNote?: unknown;
+      aiModelPreference?: unknown;
     }>(request);
 
     const pageNumber = Number(body?.pageNumber);
@@ -1024,6 +1034,8 @@ export async function handleEdgeApiRequest(
       typeof body.focusNote === 'string'
         ? body.focusNote.trim().slice(0, 300)
         : undefined;
+    const aiModelPreference: AiModelPreference =
+      body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
 
     try {
       const result = await runExaminerCheckWithWebSearch({
@@ -1031,6 +1043,7 @@ export async function handleEdgeApiRequest(
         pageNumber,
         pageImageDataUrl: body.rasterImageDataUrl,
         focusNote,
+        aiModelPreference,
         env,
       });
       return jsonResponse(result);

@@ -1,7 +1,26 @@
-import type { MarkingSchemeSource } from '../types.ts';
+import type { AiModelPreference, MarkingSchemeSource } from '../types.ts';
 
-export const DEFAULT_OPENROUTER_MODEL = 'meta/muse-ember-1.1:free';
+export const DEFAULT_OPENROUTER_MODEL = 'openrouter/free';
 export const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
+
+export const FREE_VISION_MODEL_CANDIDATES = [
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'openrouter/free',
+] as const;
+
+export const DEEPSEEK_FREE_MODEL_CANDIDATES = [
+  'deepseek/deepseek-r1-0528:free',
+  'deepseek/deepseek-chat-v3-0324:free',
+  'tngtech/deepseek-r1t2-chimera:free',
+] as const;
+
+export const FREE_TEXT_MODEL_FALLBACKS = [
+  ...FREE_VISION_MODEL_CANDIDATES,
+  'z-ai/glm-5.3:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+] as const;
 
 export function sanitizeSecretValue(raw: string | undefined): string {
   if (!raw) return '';
@@ -16,14 +35,107 @@ export function sanitizeSecretValue(raw: string | undefined): string {
 }
 
 export function normalizeOpenRouterModel(rawModel: string | undefined): string {
-  const cleaned = sanitizeSecretValue(rawModel);
+  const cleaned = sanitizeSecretValue(rawModel).replace(/:online$/i, '');
   if (!cleaned) {
     return DEFAULT_OPENROUTER_MODEL;
   }
-  if (cleaned === 'meta/muse-ember-1.1') {
+  if (
+    cleaned === 'meta/muse-ember-1.1' ||
+    cleaned === 'meta/muse-ember-1.1:free'
+  ) {
     return DEFAULT_OPENROUTER_MODEL;
   }
   return cleaned;
+}
+
+export function getOpenRouterModelCandidates(params: {
+  configuredModel?: string;
+  preference?: AiModelPreference;
+  requiresVision?: boolean;
+}): string[] {
+  const ordered: string[] = [];
+  const pushUnique = (slug: string | undefined) => {
+    const clean = (slug ?? '').trim();
+    if (clean && !ordered.includes(clean)) {
+      ordered.push(clean);
+    }
+  };
+
+  const normalized = normalizeOpenRouterModel(params.configuredModel);
+
+  if (params.preference === 'deepseek-free') {
+    if (!params.requiresVision) {
+      for (const ds of DEEPSEEK_FREE_MODEL_CANDIDATES) {
+        pushUnique(ds);
+      }
+      if (normalized !== DEFAULT_OPENROUTER_MODEL) {
+        pushUnique(normalized);
+      }
+      for (const fb of FREE_TEXT_MODEL_FALLBACKS) {
+        pushUnique(fb);
+      }
+      return ordered;
+    }
+    // Vision grading step: use verified free vision models, plus configured model if explicitly set
+    for (const v of FREE_VISION_MODEL_CANDIDATES) {
+      pushUnique(v);
+    }
+    if (normalized !== DEFAULT_OPENROUTER_MODEL) {
+      pushUnique(normalized);
+    }
+    return ordered;
+  }
+
+  if (normalized !== DEFAULT_OPENROUTER_MODEL) {
+    pushUnique(normalized);
+  }
+  if (params.requiresVision) {
+    for (const v of FREE_VISION_MODEL_CANDIDATES) {
+      pushUnique(v);
+    }
+  } else {
+    for (const fb of FREE_TEXT_MODEL_FALLBACKS) {
+      pushUnique(fb);
+    }
+  }
+  pushUnique(DEFAULT_OPENROUTER_MODEL);
+  return ordered;
+}
+
+export interface BuildOpenRouterChatPayloadParams {
+  model: string;
+  messages: Array<{
+    role: 'system' | 'user';
+    content: string | OpenRouterContentPart[];
+  }>;
+  useWebPlugin?: boolean;
+  reasoningEffort?: 'low' | 'medium';
+  responseFormat?: Record<string, unknown>;
+  maxTokens?: number;
+  temperature?: number;
+}
+
+export function buildOpenRouterChatPayload(
+  params: BuildOpenRouterChatPayloadParams
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: normalizeOpenRouterModel(params.model),
+    messages: params.messages,
+    temperature: params.temperature ?? 0.2,
+    max_tokens: params.maxTokens ?? 4096,
+  };
+
+  if (params.useWebPlugin) {
+    body.plugins = [{ id: 'web', max_results: 4 }];
+  }
+  if (params.reasoningEffort) {
+    body.reasoning = { effort: params.reasoningEffort, exclude: true };
+  }
+  if (params.responseFormat) {
+    body.response_format = params.responseFormat;
+  }
+
+  return body;
 }
 
 export function isValidInlineImageDataUrl(dataUrl: string): boolean {
@@ -273,7 +385,7 @@ export function classifySafeApiError(
     return {
       status: 400,
       message:
-        'OpenRouter account credits are insufficient for this request. Check your OpenRouter balance or use the free Muse Ember 1.1 tier.',
+        'OpenRouter account credits are insufficient for the selected model. Remove custom paid OPENROUTER_MODEL overrides (or set openrouter/free) to run checks via the free tier.',
     };
   }
 
