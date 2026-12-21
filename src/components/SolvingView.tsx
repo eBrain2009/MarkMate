@@ -4,15 +4,23 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Eraser,
   FileDown,
   FilePlus2,
   FileText,
   FolderOpen,
   GripHorizontal,
+  Highlighter,
   Loader2,
   LogIn,
+  Maximize2,
   Minimize2,
+  PenTool,
+  Redo2,
+  SlidersHorizontal,
   Sparkles,
+  Type,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
@@ -504,6 +512,7 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
     { width: 0, height: 0 }
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mobileToolsExpanded, setMobileToolsExpanded] = useState(false);
 
   // Selected / inline-text state (live drawing & erasing run outside React state!)
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -2173,10 +2182,11 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
       };
     }
     const pct = typeof zoomSetting === 'number' ? zoomSetting : 100;
+    const isNarrowMobile = stageSize.width > 0 && stageSize.width < 520;
     return {
       width: `${pct}%`,
       maxWidth: pct === 100 ? (isFullscreen ? '980px' : '820px') : 'none',
-      minWidth: '280px',
+      minWidth: isNarrowMobile && pct <= 100 ? '0px' : '280px',
     };
   }, [zoomSetting, currentPage, stageSize, isFullscreen]);
 
@@ -2916,27 +2926,126 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
           </div>
         </div>
       ) : (
-        /* Side-by-Side Split: PDF Stage Left, Ordered Tool Dock Right */
-        <div
-          className={
-            isFullscreen
-              ? 'flex-1 min-h-0 flex flex-col lg:flex-row items-stretch gap-0 overflow-hidden'
-              : 'flex flex-col lg:flex-row items-start gap-4'
-          }
-        >
-          {/* LEFT: Worksheet Canvas Stage + Page Navigator */}
+        <>
+          {/* Mobile Quick-Access Tool Strip (hidden on lg+ desktop where dock sits on the right) */}
+          {!isFullscreen && (
+            <div
+              aria-label="Quick drawing tools"
+              className="lg:hidden flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-slate-200 bg-white p-1.5"
+            >
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={currentHistory.past.length === 0}
+                aria-label="Undo"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-35"
+              >
+                <Undo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={currentHistory.future.length === 0}
+                aria-label="Redo"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-35"
+              >
+                <Redo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              <span
+                aria-hidden="true"
+                className="mx-0.5 h-5 w-px bg-slate-200 shrink-0"
+              />
+
+              {(
+                [
+                  { id: 'pen', label: 'Pen', icon: PenTool },
+                  { id: 'highlighter', label: 'Hi', icon: Highlighter },
+                  { id: 'text', label: 'Text', icon: Type },
+                  { id: 'eraser', label: 'Erase', icon: Eraser },
+                ] as const
+              ).map((t) => {
+                const Icon = t.icon;
+                const active = activeTool === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      if (editingText) commitActiveTextEditor();
+                      setActiveTool(t.id);
+                      setSelectedId(null);
+                    }}
+                    aria-pressed={active}
+                    className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+
+              <span
+                aria-hidden="true"
+                className="mx-0.5 h-5 w-px bg-slate-200 shrink-0"
+              />
+
+              <button
+                type="button"
+                onClick={() => setMobileToolsExpanded((prev) => !prev)}
+                aria-expanded={mobileToolsExpanded}
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  mobileToolsExpanded
+                    ? 'border-blue-800 bg-blue-50 text-blue-900'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-full border border-slate-300 shrink-0"
+                  style={{ backgroundColor: displayedColor }}
+                  aria-hidden="true"
+                />
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tools</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                aria-label="Full Screen"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              >
+                <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Side-by-Side Split: PDF Stage Left, Ordered Tool Dock Right */}
           <div
-            data-testid="solving-pdf-stage"
-            className={`flex-1 min-w-0 w-full flex flex-col ${
-              isFullscreen ? 'min-h-0 h-full gap-0' : 'gap-3'
-            }`}
+            className={
+              isFullscreen
+                ? 'flex-1 min-h-0 flex flex-col lg:flex-row items-stretch gap-0 overflow-hidden'
+                : 'flex flex-col lg:flex-row items-start gap-3 sm:gap-4'
+            }
           >
+            {/* LEFT: Worksheet Canvas Stage + Page Navigator */}
+            <div
+              data-testid="solving-pdf-stage"
+              className={`flex-1 min-w-0 w-full flex flex-col ${
+                isFullscreen ? 'min-h-0 h-full gap-0' : 'gap-2.5 sm:gap-3'
+              }`}
+            >
+
             <div
               ref={stageViewportRef}
               className={
                 isFullscreen
-                  ? 'flex-1 min-h-0 flex bg-slate-100 p-2 sm:p-3 overflow-auto overscroll-contain'
-                  : 'flex rounded-xl border border-slate-200 bg-slate-100/80 p-3 sm:p-5 overflow-auto overscroll-contain max-h-[78vh]'
+                  ? 'flex-1 min-h-0 flex bg-slate-100 p-1.5 sm:p-3 overflow-auto overscroll-contain'
+                  : 'flex rounded-xl border border-slate-200 bg-slate-100/80 p-1.5 sm:p-5 overflow-auto overscroll-contain max-h-[72vh] sm:max-h-[78vh]'
               }
             >
               {currentPage && (
@@ -3190,10 +3299,10 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
             </div>
 
             {!isFullscreen && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+              <div className="flex flex-wrap items-center justify-center sm:justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 sm:px-4">
                 {renderPageNavigator(false)}
 
-                <div className="text-xs text-slate-500">
+                <div className="hidden sm:block text-xs text-slate-500">
                   Hold{' '}
                   <span className="font-mono font-semibold text-slate-700">
                     Shift
@@ -3211,7 +3320,7 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
             className={`w-full lg:w-[296px] xl:w-[308px] shrink-0 ${
               isFullscreen
                 ? 'max-h-[40vh] lg:max-h-full overflow-y-auto border-t lg:border-t-0 lg:border-l border-slate-200 bg-white'
-                : 'lg:sticky lg:top-4'
+                : `${mobileToolsExpanded ? 'order-first lg:order-none' : ''} lg:sticky lg:top-4`
             }`}
           >
             <SolvingRightDock
@@ -3248,6 +3357,7 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
             />
           </div>
         </div>
+        </>
       )}
     </section>
   );

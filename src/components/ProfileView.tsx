@@ -443,7 +443,7 @@ export function ProfileView({
         <div
           role="tablist"
           aria-label="Creator channel sections"
-          className="flex items-center gap-6 border-t border-slate-200 px-5 sm:px-7"
+          className="flex items-center gap-5 sm:gap-6 overflow-x-auto no-scrollbar border-t border-slate-200 px-5 sm:px-7"
         >
           {(
             [
@@ -676,7 +676,7 @@ export function ProfileView({
                   </div>
                 </div>
 
-                <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
                   {isSelf ? (
                     <button
                       type="button"
@@ -716,7 +716,7 @@ export function ProfileView({
                   <button
                     type="button"
                     onClick={() => onOpenPaper(paper.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex w-full sm:w-auto min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>Open in Studio</span>
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />

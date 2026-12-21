@@ -313,7 +313,7 @@ export function SolvingRightDock({
             disabled={!canUndo}
             title="Undo (Ctrl+Z)"
             aria-label="Undo"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-35 disabled:pointer-events-none"
+            className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-35 disabled:pointer-events-none"
           >
             <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -323,7 +323,7 @@ export function SolvingRightDock({
             disabled={!canRedo}
             title="Redo (Ctrl+Shift+Z)"
             aria-label="Redo"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-35 disabled:pointer-events-none"
+            className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-35 disabled:pointer-events-none"
           >
             <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -542,7 +542,7 @@ export function SolvingRightDock({
                 aria-label={c.label}
                 aria-pressed={selected}
                 title={c.label}
-                className={`h-6 w-6 rounded-full border transition-transform shrink-0 ${
+                className={`h-7 w-7 sm:h-6 sm:w-6 rounded-full border transition-transform shrink-0 ${
                   selected
                     ? 'scale-110 border-slate-900 ring-2 ring-slate-900/20'
                     : 'border-slate-300 hover:scale-105'
@@ -554,7 +554,7 @@ export function SolvingRightDock({
 
           <label
             title="Custom color picker"
-            className="relative inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-slate-300 bg-white hover:border-slate-500 shrink-0 overflow-hidden"
+            className="relative inline-flex h-7 w-7 sm:h-6 sm:w-6 cursor-pointer items-center justify-center rounded-full border border-slate-300 bg-white hover:border-slate-500 shrink-0 overflow-hidden"
           >
             <input
               type="color"
@@ -719,7 +719,7 @@ export function SolvingRightDock({
                   textFormatting.fontWeight === 'bold' ? 'normal' : 'bold',
               })
             }
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border text-xs transition-colors shrink-0 ${
+            className={`inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg border text-xs transition-colors shrink-0 ${
               textFormatting.fontWeight === 'bold'
                 ? 'border-slate-900 bg-slate-900 text-white'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -738,7 +738,7 @@ export function SolvingRightDock({
                   textFormatting.fontStyle === 'italic' ? 'normal' : 'italic',
               })
             }
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border text-xs transition-colors shrink-0 ${
+            className={`inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg border text-xs transition-colors shrink-0 ${
               textFormatting.fontStyle === 'italic'
                 ? 'border-slate-900 bg-slate-900 text-white'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'

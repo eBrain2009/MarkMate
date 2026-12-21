@@ -1,17 +1,20 @@
 import {
+  annotateNvidiaPageBatch,
+  isNvidiaNimConfigured,
+  runNvidiaExaminerCheck,
+  runNvidiaMarkScheme,
+} from '../server/nvidiaNimService.ts';
+import {
   annotatePaperPageBatch,
-  evaluateEnglishSpeakingExam,
-  prepareEnglishSpeakingScript,
   runExaminerCheckWithWebSearch,
   searchPaperMarkScheme,
 } from '../server/openrouterService.ts';
 import type {
   AiModelPreference,
   ExamBoard,
+  ExaminerCheckMode,
+  PageOcrLayout,
   PastPaper,
-  SpeakingExamBoardId,
-  SpeakingExamScript,
-  SpeakingTranscriptTurn,
 } from '../types.ts';
 import {
   isDodoFailedOrCancelledStatus,
@@ -21,17 +24,21 @@ import {
   verifyPaymentOwnership,
   verifyProProductMatch,
 } from './dodoValidation.ts';
+import { sanitizeOcrLayout } from './ocrGrounding.ts';
 import {
   classifySafeApiError,
   normalizeOpenRouterModel,
   sanitizeSecretValue,
 } from './openrouter.ts';
 import { EXAM_BOARDS } from './papers.ts';
-import { SPEAKING_EXAM_PRESETS } from './speaking.ts';
 
 export interface EdgeRuntimeEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
+  NVIDIA_NIM_API_KEY?: string;
+  NVIDIA_NIM_BASE_URL?: string;
+  NVIDIA_NIM_MODEL?: string;
+  NVIDIA_NIM_VISION_MODEL?: string;
   APP_URL?: string;
   DODO_PAYMENTS_API_KEY?: string;
   DODO_PRO_PRODUCT_ID?: string;
@@ -48,9 +55,6 @@ export interface EdgeVerifiedUser {
 }
 
 const VALID_BOARD_SET = new Set<string>(EXAM_BOARDS);
-const VALID_SPEAKING_BOARD_SET = new Set<string>(
-  SPEAKING_EXAM_PRESETS.map((p) => p.id)
-);
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -340,6 +344,7 @@ export async function handleEdgeApiRequest(
       runtime: 'cloudflare-pages',
       aiProvider: 'openrouter',
       aiModel: normalizeOpenRouterModel(env.OPENROUTER_MODEL),
+      nvidiaNimConfigured: isNvidiaNimConfigured(env),
     });
   }
 
@@ -873,6 +878,7 @@ export async function handleEdgeApiRequest(
       sampleImages?: unknown;
       focusNote?: unknown;
       aiModelPreference?: unknown;
+      checkMode?: unknown;
     }>(request);
 
     if (!body?.paper) {
@@ -889,20 +895,32 @@ export async function handleEdgeApiRequest(
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
+    const checkMode: ExaminerCheckMode =
+      body.checkMode === 'preview' ? 'preview' : 'full';
 
     try {
-      const result = await searchPaperMarkScheme({
-        paper: paperStub,
-        sampleImages,
-        focusNote,
-        aiModelPreference,
-        env,
-      });
+      const result =
+        checkMode === 'preview'
+          ? await runNvidiaMarkScheme({
+              paper: paperStub,
+              sampleImages,
+              focusNote,
+              env,
+            })
+          : await searchPaperMarkScheme({
+              paper: paperStub,
+              sampleImages,
+              focusNote,
+              aiModelPreference,
+              env,
+            });
       return jsonResponse(result);
     } catch (err) {
       const { status, message } = classifySafeApiError(
         err,
-        'Mark scheme generation failed while querying OpenRouter AI.'
+        checkMode === 'preview'
+          ? 'Preview mark scheme failed while querying NVIDIA NIM.'
+          : 'Mark scheme generation failed while querying OpenRouter AI.'
       );
       return jsonResponse({ error: message }, status);
     }
@@ -926,9 +944,14 @@ export async function handleEdgeApiRequest(
     const body = await parseJsonBody<{
       paper?: Partial<PastPaper>;
       markSchemeSummary?: unknown;
-      pages?: Array<{ pageNumber?: unknown; rasterImageDataUrl?: unknown }>;
+      pages?: Array<{
+        pageNumber?: unknown;
+        rasterImageDataUrl?: unknown;
+        ocrLayout?: unknown;
+      }>;
       focusNote?: unknown;
       aiModelPreference?: unknown;
+      checkMode?: unknown;
     }>(request);
 
     if (!body?.paper || !Array.isArray(body.pages) || body.pages.length === 0) {
@@ -944,7 +967,11 @@ export async function handleEdgeApiRequest(
       );
     }
 
-    const validPages: Array<{ pageNumber: number; pageImageDataUrl: string }> = [];
+    const validPages: Array<{
+      pageNumber: number;
+      pageImageDataUrl: string;
+      ocrLayout?: PageOcrLayout;
+    }> = [];
     for (const item of body.pages) {
       const pageNumber = Number(item?.pageNumber);
       if (
@@ -958,7 +985,11 @@ export async function handleEdgeApiRequest(
           400
         );
       }
-      validPages.push({ pageNumber, pageImageDataUrl: item.rasterImageDataUrl });
+      validPages.push({
+        pageNumber,
+        pageImageDataUrl: item.rasterImageDataUrl,
+        ocrLayout: sanitizeOcrLayout(item?.ocrLayout),
+      });
     }
 
     const paperStub = buildPaperStub(body.paper, verifiedUser);
@@ -972,21 +1003,34 @@ export async function handleEdgeApiRequest(
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
+    const checkMode: ExaminerCheckMode =
+      body.checkMode === 'preview' ? 'preview' : 'full';
 
     try {
-      const pageResults = await annotatePaperPageBatch({
-        paper: paperStub,
-        markSchemeSummary,
-        pages: validPages,
-        focusNote,
-        aiModelPreference,
-        env,
-      });
+      const pageResults =
+        checkMode === 'preview'
+          ? await annotateNvidiaPageBatch({
+              paper: paperStub,
+              markSchemeSummary,
+              pages: validPages,
+              focusNote,
+              env,
+            })
+          : await annotatePaperPageBatch({
+              paper: paperStub,
+              markSchemeSummary,
+              pages: validPages,
+              focusNote,
+              aiModelPreference,
+              env,
+            });
       return jsonResponse({ pageResults });
     } catch (err) {
       const { status, message } = classifySafeApiError(
         err,
-        'Batch examiner annotation failed while querying OpenRouter AI.'
+        checkMode === 'preview'
+          ? 'Preview batch check failed while querying NVIDIA NIM.'
+          : 'Batch examiner annotation failed while querying OpenRouter AI.'
       );
       return jsonResponse({ error: message }, status);
     }
@@ -1011,8 +1055,10 @@ export async function handleEdgeApiRequest(
       paper?: Partial<PastPaper>;
       pageNumber?: unknown;
       rasterImageDataUrl?: unknown;
+      ocrLayout?: unknown;
       focusNote?: unknown;
       aiModelPreference?: unknown;
+      checkMode?: unknown;
     }>(request);
 
     const pageNumber = Number(body?.pageNumber);
@@ -1036,133 +1082,38 @@ export async function handleEdgeApiRequest(
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
+    const checkMode: ExaminerCheckMode =
+      body.checkMode === 'preview' ? 'preview' : 'full';
+
+    const ocrLayout = sanitizeOcrLayout(body.ocrLayout);
 
     try {
-      const result = await runExaminerCheckWithWebSearch({
-        paper: paperStub,
-        pageNumber,
-        pageImageDataUrl: body.rasterImageDataUrl,
-        focusNote,
-        aiModelPreference,
-        env,
-      });
+      const result =
+        checkMode === 'preview'
+          ? await runNvidiaExaminerCheck({
+              paper: paperStub,
+              pageNumber,
+              pageImageDataUrl: body.rasterImageDataUrl,
+              ocrLayout,
+              focusNote,
+              env,
+            })
+          : await runExaminerCheckWithWebSearch({
+              paper: paperStub,
+              pageNumber,
+              pageImageDataUrl: body.rasterImageDataUrl,
+              ocrLayout,
+              focusNote,
+              aiModelPreference,
+              env,
+            });
       return jsonResponse(result);
     } catch (err) {
       const { status, message } = classifySafeApiError(
         err,
-        'Examiner check failed while querying OpenRouter AI.'
-      );
-      return jsonResponse({ error: message }, status);
-    }
-  }
-
-  if (pathname === '/api/speaking/script' && method === 'POST') {
-    const verifiedUser = await verifyFirebaseIdTokenEdge(
-      request.headers.get('authorization'),
-      firebaseApiKey
-    );
-    if (!verifiedUser || !verifiedUser.emailVerified) {
-      return jsonResponse(
-        {
-          error:
-            'Sign in with a verified Firebase account to fetch speaking exam scripts.',
-        },
-        401
-      );
-    }
-
-    const body = await parseJsonBody<{
-      examBoardId?: unknown;
-      topicHint?: unknown;
-      customScriptText?: unknown;
-    }>(request);
-
-    const rawBoard = String(body?.examBoardId ?? '');
-    if (!VALID_SPEAKING_BOARD_SET.has(rawBoard)) {
-      return jsonResponse(
-        { error: 'Unsupported English speaking exam board.' },
-        400
-      );
-    }
-
-    const topicHint =
-      typeof body?.topicHint === 'string'
-        ? body.topicHint.trim().slice(0, 140)
-        : undefined;
-    const customScriptText =
-      typeof body?.customScriptText === 'string'
-        ? body.customScriptText.trim().slice(0, 4000)
-        : undefined;
-
-    try {
-      const script = await prepareEnglishSpeakingScript({
-        examBoardId: rawBoard as SpeakingExamBoardId,
-        topicHint,
-        customScriptText,
-        env,
-      });
-      return jsonResponse({ script });
-    } catch (err) {
-      const { status, message } = classifySafeApiError(
-        err,
-        'Could not retrieve English speaking script from OpenRouter AI.'
-      );
-      return jsonResponse({ error: message }, status);
-    }
-  }
-
-  if (pathname === '/api/speaking/evaluate' && method === 'POST') {
-    const verifiedUser = await verifyFirebaseIdTokenEdge(
-      request.headers.get('authorization'),
-      firebaseApiKey
-    );
-    if (!verifiedUser || !verifiedUser.emailVerified) {
-      return jsonResponse(
-        {
-          error:
-            'Sign in with a verified Firebase account to grade your English speaking exam.',
-        },
-        401
-      );
-    }
-
-    const body = await parseJsonBody<{
-      script?: SpeakingExamScript;
-      transcript?: SpeakingTranscriptTurn[];
-      durationSeconds?: unknown;
-    }>(request);
-
-    const script = body?.script;
-    const transcript = Array.isArray(body?.transcript) ? body.transcript : [];
-    const durationSeconds = Math.max(
-      0,
-      Math.min(3600, Math.round(Number(body?.durationSeconds) || 0))
-    );
-
-    if (
-      !script ||
-      !VALID_SPEAKING_BOARD_SET.has(String(script.examBoardId)) ||
-      !Array.isArray(script.rubricCriteria) ||
-      script.rubricCriteria.length === 0
-    ) {
-      return jsonResponse(
-        { error: 'Valid speaking exam script and rubric are required.' },
-        400
-      );
-    }
-
-    try {
-      const evaluation = await evaluateEnglishSpeakingExam({
-        script,
-        transcript,
-        durationSeconds,
-        env,
-      });
-      return jsonResponse({ evaluation });
-    } catch (err) {
-      const { status, message } = classifySafeApiError(
-        err,
-        'Failed to evaluate speaking transcript.'
+        checkMode === 'preview'
+          ? 'Preview check failed while querying NVIDIA NIM.'
+          : 'Examiner check failed while querying OpenRouter AI.'
       );
       return jsonResponse({ error: message }, status);
     }

@@ -14,6 +14,8 @@ import { MarkMateLogo } from './MarkMateLogo';
 
 interface AuthPageProps {
   currentUser: User | null;
+  initialMode?: AuthMode;
+  onBackToHome?: () => void;
   onExplorePublic: () => void;
   onVerificationRefreshed: () => Promise<void>;
 }
@@ -45,10 +47,12 @@ function formatAuthError(err: unknown): string {
 
 export function AuthPage({
   currentUser,
+  initialMode = 'signin',
+  onBackToHome,
   onExplorePublic,
   onVerificationRefreshed,
 }: AuthPageProps) {
-  const [mode, setMode] = useState<AuthMode>('signin');
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -135,15 +139,37 @@ export function AuthPage({
     <div className="min-h-dvh lg:h-dvh lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 bg-white text-slate-900">
       {/* Left Minimal Form Column */}
       <div className="lg:col-span-6 flex flex-col justify-between px-5 py-4 sm:px-10 lg:px-14 lg:py-5">
-        <header className="flex items-center justify-between">
-          <MarkMateLogo size={28} wordmarkClassName="text-lg" />
-          <button
-            type="button"
-            onClick={onExplorePublic}
-            className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap shrink-0"
-          >
-            Browse Public Library
-          </button>
+        <header className="flex items-center justify-between gap-4">
+          {onBackToHome ? (
+            <button
+              type="button"
+              onClick={onBackToHome}
+              aria-label="Back to MarkMate home"
+              className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-800"
+            >
+              <MarkMateLogo size={28} wordmarkClassName="text-lg" />
+            </button>
+          ) : (
+            <MarkMateLogo size={28} wordmarkClassName="text-lg" />
+          )}
+          <div className="flex items-center gap-4">
+            {onBackToHome && (
+              <button
+                type="button"
+                onClick={onBackToHome}
+                className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap shrink-0"
+              >
+                Home
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onExplorePublic}
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap shrink-0"
+            >
+              Browse Public Library
+            </button>
+          </div>
         </header>
 
         <main className="mx-auto my-auto w-full max-w-[360px] py-3">
@@ -236,7 +262,7 @@ export function AuthPage({
                     setErrorMsg(null);
                     setInfoMsg(null);
                   }}
-                  className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                  className={`rounded-md py-2 sm:py-1.5 text-xs font-semibold transition-colors ${
                     mode === 'signin'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -253,7 +279,7 @@ export function AuthPage({
                     setErrorMsg(null);
                     setInfoMsg(null);
                   }}
-                  className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                  className={`rounded-md py-2 sm:py-1.5 text-xs font-semibold transition-colors ${
                     mode === 'signup'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -268,7 +294,7 @@ export function AuthPage({
                 type="button"
                 disabled={googleLoading || submitting}
                 onClick={() => void handleGoogleAuth()}
-                className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-50 transition-colors disabled:opacity-50"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-50 transition-colors disabled:opacity-50"
               >
                 {googleLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin text-slate-600" aria-hidden="true" />
@@ -341,7 +367,7 @@ export function AuthPage({
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="e.g. Dr. Nadira Khan"
-                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:py-1.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
                     />
                   </div>
                 )}
@@ -361,7 +387,7 @@ export function AuthPage({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@university.edu"
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:py-1.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
                   />
                 </div>
 
@@ -387,7 +413,7 @@ export function AuthPage({
                           ? 'Enter your password'
                           : 'At least 6 characters'
                       }
-                      className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
+                      className="w-full rounded-lg border border-slate-200 bg-white py-2.5 sm:py-1.5 pl-3 pr-10 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
                     />
                     <button
                       type="button"
@@ -395,7 +421,7 @@ export function AuthPage({
                       aria-label={
                         showPassword ? 'Hide password' : 'Show password'
                       }
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700"
                     >
                       {showPassword ? (
                         <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -409,7 +435,7 @@ export function AuthPage({
                 <button
                   type="submit"
                   disabled={submitting || googleLoading}
-                  className="mt-1 flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 transition-colors disabled:opacity-50"
+                  className="mt-1 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 transition-colors disabled:opacity-50"
                 >
                   {submitting && (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

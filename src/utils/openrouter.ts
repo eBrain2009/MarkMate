@@ -348,8 +348,7 @@ export function classifySafeApiError(
       lower.includes('openrouter') ||
       fallback.toLowerCase().includes('openrouter') ||
       fallback.toLowerCase().includes('examiner') ||
-      fallback.toLowerCase().includes('mark scheme') ||
-      fallback.toLowerCase().includes('speaking')
+      fallback.toLowerCase().includes('mark scheme')
     ) {
       return {
         status: 400,

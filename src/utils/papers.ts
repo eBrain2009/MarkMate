@@ -4,6 +4,7 @@ import type {
   MarkingCriterion,
   PastPaper,
 } from '../types.ts';
+import { sanitizeGraphSpec } from './graphMath.ts';
 
 export const EXAM_BOARDS: readonly ExamBoard[] = [
   'Cambridge CAIE',
@@ -70,6 +71,7 @@ export function sanitizeAnnotations(
     'underline',
     'note',
     'stamp',
+    'graph',
   ]);
   const validTones = new Set(['awarded', 'deducted', 'guidance']);
 
@@ -78,23 +80,31 @@ export function sanitizeAnnotations(
       item.kind && validKinds.has(item.kind) ? item.kind : 'note';
     const tone =
       item.tone && validTones.has(item.tone) ? item.tone : 'guidance';
+    const graphSpec = kind === 'graph' ? sanitizeGraphSpec(item.graphSpec) : undefined;
 
     return {
       id: item.id || `ann-${idx + 1}`,
-      kind,
+      kind: kind === 'graph' && !graphSpec ? 'note' : kind,
       markCode: item.markCode ? String(item.markCode).slice(0, 12) : undefined,
       label: String(item.label ?? 'Examiner remark').slice(0, 180),
       x: clampCoordinate(Number(item.x ?? 720), 30, 950),
       y: clampCoordinate(Number(item.y ?? 180 + idx * 110), 40, 940),
       width:
         item.width !== undefined
-          ? clampCoordinate(Number(item.width), 36, 480)
+          ? clampCoordinate(Number(item.width), 36, 520)
           : undefined,
       height:
         item.height !== undefined
-          ? clampCoordinate(Number(item.height), 24, 240)
+          ? clampCoordinate(Number(item.height), 24, 420)
           : undefined,
       tone,
+      ...(typeof item.anchorText === 'string' && item.anchorText.trim()
+        ? { anchorText: item.anchorText.trim().slice(0, 100) }
+        : {}),
+      ...(typeof item.ocrGrounded === 'boolean'
+        ? { ocrGrounded: item.ocrGrounded }
+        : {}),
+      ...(graphSpec ? { graphSpec } : {}),
     };
   });
 }

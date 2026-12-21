@@ -82,11 +82,11 @@ export function LibraryView({
       </div>
 
       {/* Filter Toolbar */}
-      <div className="flex flex-col gap-3 border-y border-slate-200 py-4 xl:flex-row xl:items-center xl:justify-between">
+      <div className="flex flex-col gap-3 border-y border-slate-200 py-3.5 sm:py-4 xl:flex-row xl:items-center xl:justify-between">
         <div
           role="tablist"
           aria-label="Filter papers by exam board"
-          className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
+          className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
         >
           {boardTabs.map((board) => {
             const active = selectedBoard === board;
@@ -97,7 +97,7 @@ export function LibraryView({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSelectedBoard(board)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -109,8 +109,8 @@ export function LibraryView({
           })}
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative min-w-[260px]">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="relative w-full sm:min-w-[260px]">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
               aria-hidden="true"
@@ -124,7 +124,7 @@ export function LibraryView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search code or subject..."
-              className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
+              className="w-full rounded-lg border border-slate-200 bg-white py-2.5 sm:py-2 pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
             />
           </div>
 
@@ -132,7 +132,7 @@ export function LibraryView({
             type="button"
             aria-pressed={sharedOnly}
             onClick={() => setSharedOnly((prev) => !prev)}
-            className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[42px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
               sharedOnly
                 ? 'border-blue-800 bg-blue-50 text-blue-900'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -210,11 +210,11 @@ export function LibraryView({
             return (
               <article
                 key={paper.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-slate-300"
+                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 sm:p-5 transition-colors hover:border-slate-300"
               >
-                <div className="flex items-start gap-4">
+                <div className="flex items-start gap-3.5 sm:gap-4">
                   {/* Extracted Page Preview Thumbnail */}
-                  <div className="h-28 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                  <div className="h-24 w-[68px] sm:h-28 sm:w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
                     {firstPage ? (
                       <img
                         src={
@@ -361,7 +361,7 @@ export function LibraryView({
                     type="button"
                     onClick={() => onOpenPaper(paper.id)}
                     aria-label={`Open ${paper.title} in Paper Studio`}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex w-full sm:w-auto min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>Open in Studio</span>
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />

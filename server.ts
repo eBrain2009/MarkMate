@@ -1,18 +1,13 @@
 import 'dotenv/config';
 import express from 'express';
-import { createServer as createHttpServer } from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { Modality, type LiveServerMessage } from '@google/genai';
-import { WebSocketServer, type WebSocket } from 'ws';
 import type {
   AiModelPreference,
   ExamBoard,
+  ExaminerCheckMode,
+  PageOcrLayout,
   PastPaper,
-  SpeakingExamBoardId,
-  SpeakingExamScript,
-  SpeakingTranscriptTurn,
-  SpeakingVoiceName,
   SubscriptionPlanId,
 } from './src/types.ts';
 import { verifyFirebaseIdToken } from './src/server/authVerify.ts';
@@ -25,15 +20,19 @@ import {
   reconcileDodoProForUser,
 } from './src/server/dodoService.ts';
 import { resolveSafeReturnOrigin } from './src/utils/dodoValidation.ts';
-import { createGeminiClient } from './src/server/geminiService.ts';
+import {
+  annotateNvidiaPageBatch,
+  isNvidiaNimConfigured,
+  runNvidiaExaminerCheck,
+  runNvidiaMarkScheme,
+} from './src/server/nvidiaNimService.ts';
 import {
   annotatePaperPageBatch,
-  evaluateEnglishSpeakingExam,
-  prepareEnglishSpeakingScript,
   runExaminerCheckWithWebSearch,
   searchPaperMarkScheme,
 } from './src/server/openrouterService.ts';
 import { loadStore, saveStore } from './src/server/store.ts';
+import { sanitizeOcrLayout } from './src/utils/ocrGrounding.ts';
 import {
   classifySafeApiError,
   normalizeOpenRouterModel,
@@ -44,21 +43,9 @@ import {
   consumePaperCheck,
   switchSubscriptionPlan,
 } from './src/utils/quota.ts';
-import {
-  buildEnglishExaminerSystemInstruction,
-  SPEAKING_EXAM_PRESETS,
-  SPEAKING_VOICES,
-} from './src/utils/speaking.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const VALID_BOARD_SET = new Set<string>(EXAM_BOARDS);
-const VALID_SPEAKING_BOARD_SET = new Set<string>(
-  SPEAKING_EXAM_PRESETS.map((p) => p.id)
-);
-const VALID_VOICE_SET = new Set<string>([
-  ...SPEAKING_VOICES.map((v) => v.id),
-  'Fenrir',
-]);
 
 function isValidImageUrl(url: unknown): url is string {
   if (typeof url !== 'string') return false;
@@ -117,6 +104,7 @@ async function startServer() {
       ok: true,
       aiProvider: 'openrouter',
       aiModel: normalizeOpenRouterModel(process.env.OPENROUTER_MODEL),
+      nvidiaNimConfigured: isNvidiaNimConfigured(),
     });
   });
 
@@ -280,8 +268,10 @@ async function startServer() {
       paper?: Partial<PastPaper>;
       pageNumber?: unknown;
       rasterImageDataUrl?: unknown;
+      ocrLayout?: unknown;
       focusNote?: unknown;
       aiModelPreference?: unknown;
+      checkMode?: unknown;
     };
 
     const pageNumber = Number(body.pageNumber);
@@ -318,20 +308,36 @@ async function startServer() {
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
+    const checkMode: ExaminerCheckMode =
+      body.checkMode === 'preview' ? 'preview' : 'full';
+
+    const ocrLayout = sanitizeOcrLayout(body.ocrLayout);
 
     try {
-      const result = await runExaminerCheckWithWebSearch({
-        paper: paperStub,
-        pageNumber,
-        pageImageDataUrl: body.rasterImageDataUrl,
-        focusNote,
-        aiModelPreference,
-      });
+      const result =
+        checkMode === 'preview'
+          ? await runNvidiaExaminerCheck({
+              paper: paperStub,
+              pageNumber,
+              pageImageDataUrl: body.rasterImageDataUrl,
+              ocrLayout,
+              focusNote,
+            })
+          : await runExaminerCheckWithWebSearch({
+              paper: paperStub,
+              pageNumber,
+              pageImageDataUrl: body.rasterImageDataUrl,
+              ocrLayout,
+              focusNote,
+              aiModelPreference,
+            });
       res.json(result);
     } catch (err) {
       const { status, message } = toSafeApiError(
         err,
-        'Examiner check failed while querying OpenRouter AI.'
+        checkMode === 'preview'
+          ? 'Preview check failed while querying NVIDIA NIM.'
+          : 'Examiner check failed while querying OpenRouter AI.'
       );
       res.status(status).json({ error: message });
     }
@@ -352,6 +358,7 @@ async function startServer() {
       sampleImages?: unknown;
       focusNote?: unknown;
       aiModelPreference?: unknown;
+      checkMode?: unknown;
     };
 
     if (!body.paper) {
@@ -387,19 +394,30 @@ async function startServer() {
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
+    const checkMode: ExaminerCheckMode =
+      body.checkMode === 'preview' ? 'preview' : 'full';
 
     try {
-      const result = await searchPaperMarkScheme({
-        paper: paperStub,
-        sampleImages,
-        focusNote,
-        aiModelPreference,
-      });
+      const result =
+        checkMode === 'preview'
+          ? await runNvidiaMarkScheme({
+              paper: paperStub,
+              sampleImages,
+              focusNote,
+            })
+          : await searchPaperMarkScheme({
+              paper: paperStub,
+              sampleImages,
+              focusNote,
+              aiModelPreference,
+            });
       res.json(result);
     } catch (err) {
       const { status, message } = toSafeApiError(
         err,
-        'Mark scheme generation failed while querying OpenRouter AI.'
+        checkMode === 'preview'
+          ? 'Preview mark scheme failed while querying NVIDIA NIM.'
+          : 'Mark scheme generation failed while querying OpenRouter AI.'
       );
       res.status(status).json({ error: message });
     }
@@ -418,9 +436,14 @@ async function startServer() {
     const body = req.body as {
       paper?: Partial<PastPaper>;
       markSchemeSummary?: unknown;
-      pages?: Array<{ pageNumber?: unknown; rasterImageDataUrl?: unknown }>;
+      pages?: Array<{
+        pageNumber?: unknown;
+        rasterImageDataUrl?: unknown;
+        ocrLayout?: unknown;
+      }>;
       focusNote?: unknown;
       aiModelPreference?: unknown;
+      checkMode?: unknown;
     };
 
     if (!body.paper || !Array.isArray(body.pages) || body.pages.length === 0) {
@@ -432,7 +455,11 @@ async function startServer() {
       return;
     }
 
-    const validPages: Array<{ pageNumber: number; pageImageDataUrl: string }> = [];
+    const validPages: Array<{
+      pageNumber: number;
+      pageImageDataUrl: string;
+      ocrLayout?: PageOcrLayout;
+    }> = [];
     for (const item of body.pages) {
       const pageNumber = Number(item?.pageNumber);
       if (
@@ -444,7 +471,11 @@ async function startServer() {
         res.status(400).json({ error: 'Invalid page number or page image data URL.' });
         return;
       }
-      validPages.push({ pageNumber, pageImageDataUrl: item.rasterImageDataUrl });
+      validPages.push({
+        pageNumber,
+        pageImageDataUrl: item.rasterImageDataUrl,
+        ocrLayout: sanitizeOcrLayout(item?.ocrLayout),
+      });
     }
 
     const paperStub: PastPaper = {
@@ -475,108 +506,32 @@ async function startServer() {
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
+    const checkMode: ExaminerCheckMode =
+      body.checkMode === 'preview' ? 'preview' : 'full';
 
     try {
-      const pageResults = await annotatePaperPageBatch({
-        paper: paperStub,
-        markSchemeSummary,
-        pages: validPages,
-        focusNote,
-        aiModelPreference,
-      });
+      const pageResults =
+        checkMode === 'preview'
+          ? await annotateNvidiaPageBatch({
+              paper: paperStub,
+              markSchemeSummary,
+              pages: validPages,
+              focusNote,
+            })
+          : await annotatePaperPageBatch({
+              paper: paperStub,
+              markSchemeSummary,
+              pages: validPages,
+              focusNote,
+              aiModelPreference,
+            });
       res.json({ pageResults });
     } catch (err) {
       const { status, message } = toSafeApiError(
         err,
-        'Batch examiner annotation failed while querying OpenRouter AI.'
-      );
-      res.status(status).json({ error: message });
-    }
-  });
-
-  // Prepare English speaking script & rubric via OpenRouter AI model
-  app.post('/api/speaking/script', async (req, res) => {
-    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
-    if (!verifiedUser || !verifiedUser.emailVerified) {
-      res.status(401).json({
-        error:
-          'Sign in with a verified Firebase account to fetch speaking exam scripts.',
-      });
-      return;
-    }
-
-    const rawBoard = String(req.body?.examBoardId ?? '');
-    if (!VALID_SPEAKING_BOARD_SET.has(rawBoard)) {
-      res.status(400).json({ error: 'Unsupported English speaking exam board.' });
-      return;
-    }
-
-    const topicHint =
-      typeof req.body?.topicHint === 'string'
-        ? req.body.topicHint.trim().slice(0, 140)
-        : undefined;
-    const customScriptText =
-      typeof req.body?.customScriptText === 'string'
-        ? req.body.customScriptText.trim().slice(0, 4000)
-        : undefined;
-
-    try {
-      const script = await prepareEnglishSpeakingScript({
-        examBoardId: rawBoard as SpeakingExamBoardId,
-        topicHint,
-        customScriptText,
-      });
-      res.json({ script });
-    } catch (err) {
-      const { status, message } = toSafeApiError(
-        err,
-        'Could not retrieve English speaking script from OpenRouter AI.'
-      );
-      res.status(status).json({ error: message });
-    }
-  });
-
-  // Evaluate English speaking transcript and award official rubric marks
-  app.post('/api/speaking/evaluate', async (req, res) => {
-    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
-    if (!verifiedUser || !verifiedUser.emailVerified) {
-      res.status(401).json({
-        error:
-          'Sign in with a verified Firebase account to grade your English speaking exam.',
-      });
-      return;
-    }
-
-    const script = req.body?.script as SpeakingExamScript | undefined;
-    const transcript = Array.isArray(req.body?.transcript)
-      ? (req.body.transcript as SpeakingTranscriptTurn[])
-      : [];
-    const durationSeconds = Math.max(
-      0,
-      Math.min(3600, Math.round(Number(req.body?.durationSeconds) || 0))
-    );
-
-    if (
-      !script ||
-      !VALID_SPEAKING_BOARD_SET.has(String(script.examBoardId)) ||
-      !Array.isArray(script.rubricCriteria) ||
-      script.rubricCriteria.length === 0
-    ) {
-      res.status(400).json({ error: 'Valid speaking exam script and rubric are required.' });
-      return;
-    }
-
-    try {
-      const evaluation = await evaluateEnglishSpeakingExam({
-        script,
-        transcript,
-        durationSeconds,
-      });
-      res.json({ evaluation });
-    } catch (err) {
-      const { status, message } = toSafeApiError(
-        err,
-        'Failed to evaluate speaking transcript.'
+        checkMode === 'preview'
+          ? 'Preview batch check failed while querying NVIDIA NIM.'
+          : 'Batch examiner annotation failed while querying OpenRouter AI.'
       );
       res.status(status).json({ error: message });
     }
@@ -851,225 +806,7 @@ async function startServer() {
     });
   }
 
-  const httpServer = createHttpServer(app);
-  const speakingWss = new WebSocketServer({ noServer: true });
-
-  httpServer.on('upgrade', (req, socket, head) => {
-    const pathname = new URL(
-      req.url || '/',
-      `http://${req.headers.host || 'localhost'}`
-    ).pathname;
-    if (pathname === '/ws/speaking-live') {
-      speakingWss.handleUpgrade(req, socket, head, (ws) => {
-        speakingWss.emit('connection', ws, req);
-      });
-    } else {
-      socket.destroy();
-    }
-  });
-
-  speakingWss.on('connection', (clientWs: WebSocket) => {
-    let liveSessionPromise: Promise<
-      Awaited<ReturnType<ReturnType<typeof createGeminiClient>['live']['connect']>>
-    > | null = null;
-    let isClosed = false;
-
-    const safeSend = (payload: Record<string, unknown>) => {
-      if (!isClosed && clientWs.readyState === clientWs.OPEN) {
-        clientWs.send(JSON.stringify(payload));
-      }
-    };
-
-    const closeLiveSession = () => {
-      if (!liveSessionPromise) return;
-      const promiseRef = liveSessionPromise;
-      liveSessionPromise = null;
-      void promiseRef
-        .then((session) => {
-          session.close();
-        })
-        .catch(() => {});
-    };
-
-    clientWs.on('message', async (rawData) => {
-      let msg: {
-        type?: string;
-        idToken?: string;
-        voiceName?: string;
-        script?: SpeakingExamScript;
-        data?: string;
-        text?: string;
-      };
-      try {
-        msg = JSON.parse(rawData.toString()) as typeof msg;
-      } catch {
-        return;
-      }
-
-      if (msg.type === 'init') {
-        if (liveSessionPromise) return;
-
-        const idToken = typeof msg.idToken === 'string' ? msg.idToken.trim() : '';
-        const verified = await verifyFirebaseIdToken(`Bearer ${idToken}`);
-        if (!verified || !verified.emailVerified) {
-          safeSend({
-            type: 'error',
-            error:
-              'Verified Firebase sign-in is required to start a Gemini Live speaking exam.',
-          });
-          clientWs.close(4001, 'Unauthorized');
-          return;
-        }
-
-        const script = msg.script;
-        if (
-          !script ||
-          !VALID_SPEAKING_BOARD_SET.has(String(script.examBoardId))
-        ) {
-          safeSend({
-            type: 'error',
-            error: 'Prepare or select an English speaking exam script first.',
-          });
-          clientWs.close(4002, 'Invalid script');
-          return;
-        }
-
-        const requestedVoice = String(msg.voiceName ?? 'Zephyr');
-        const voiceName: SpeakingVoiceName = VALID_VOICE_SET.has(requestedVoice)
-          ? (requestedVoice as SpeakingVoiceName)
-          : 'Zephyr';
-
-        try {
-          const ai = createGeminiClient();
-          const systemInstruction =
-            buildEnglishExaminerSystemInstruction(script);
-
-          liveSessionPromise = ai.live.connect({
-            model: 'gemini-3.8-live',
-            config: {
-              responseModalities: [Modality.AUDIO],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName },
-                },
-              },
-              inputAudioTranscription: {},
-              outputAudioTranscription: {},
-              systemInstruction,
-            },
-            callbacks: {
-              onmessage: (message: LiveServerMessage) => {
-                const content = message.serverContent;
-                if (content?.inputTranscription?.text) {
-                  safeSend({
-                    type: 'inputTranscript',
-                    text: content.inputTranscription.text,
-                  });
-                }
-                if (content?.outputTranscription?.text) {
-                  safeSend({
-                    type: 'outputTranscript',
-                    text: content.outputTranscription.text,
-                  });
-                }
-                for (const part of content?.modelTurn?.parts ?? []) {
-                  if (part.inlineData?.data) {
-                    safeSend({
-                      type: 'audio',
-                      data: part.inlineData.data,
-                    });
-                  }
-                }
-                if (content?.interrupted) {
-                  safeSend({ type: 'interrupted' });
-                }
-                if (content?.turnComplete) {
-                  safeSend({ type: 'turnComplete' });
-                }
-              },
-              onerror: (event) => {
-                safeSend({
-                  type: 'error',
-                  error:
-                    event?.message ||
-                    'Gemini Live audio session encountered an error.',
-                });
-              },
-              onclose: () => {
-                safeSend({ type: 'closed' });
-              },
-            },
-          });
-
-          const session = await liveSessionPromise;
-          if (isClosed) {
-            session.close();
-            return;
-          }
-
-          safeSend({ type: 'ready' });
-          session.sendClientContent({
-            turns: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: 'Hello Examiner, I am ready to begin my English speaking examination.',
-                  },
-                ],
-              },
-            ],
-            turnComplete: true,
-          });
-        } catch (err) {
-          const message =
-            err instanceof Error
-              ? err.message
-              : 'Could not connect to Gemini Live speaking service.';
-          safeSend({ type: 'error', error: message });
-          clientWs.close(1011, 'Live connection failed');
-        }
-        return;
-      }
-
-      if (msg.type === 'audio' && typeof msg.data === 'string' && liveSessionPromise) {
-        const audioData = msg.data;
-        void liveSessionPromise
-          .then((session) => {
-            session.sendRealtimeInput({
-              audio: { data: audioData, mimeType: 'audio/pcm;rate=16000' },
-            });
-          })
-          .catch(() => {});
-        return;
-      }
-
-      if (msg.type === 'prompt' && typeof msg.text === 'string' && liveSessionPromise) {
-        const promptText = msg.text.trim().slice(0, 400);
-        if (!promptText) return;
-        void liveSessionPromise
-          .then((session) => {
-            session.sendClientContent({
-              turns: [{ role: 'user', parts: [{ text: promptText }] }],
-              turnComplete: true,
-            });
-          })
-          .catch(() => {});
-        return;
-      }
-
-      if (msg.type === 'end') {
-        closeLiveSession();
-      }
-    });
-
-    clientWs.on('close', () => {
-      isClosed = true;
-      closeLiveSession();
-    });
-  });
-
-  httpServer.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, '0.0.0.0', () => {
     console.log(`MarkMate server listening on http://0.0.0.0:${PORT}`);
   });
 }

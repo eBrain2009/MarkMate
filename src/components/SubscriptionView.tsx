@@ -422,25 +422,27 @@ export function SubscriptionView({
         </div>
       )}
 
-      {/* Usage Summary Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">Current Plan</div>
-          <div className="mt-1.5 font-display text-lg font-bold text-slate-900">
+      {/* Usage Summary Strip (2x2 on Phone) */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium text-slate-500">
+            Current Plan
+          </div>
+          <div className="mt-1.5 font-display text-base sm:text-lg font-bold text-slate-900">
             {subscription.planName}
           </div>
-          <div className="mt-1 text-xs font-mono tabular-nums text-slate-600">
+          <div className="mt-1 text-[11px] sm:text-xs font-mono tabular-nums text-slate-600">
             ${subscription.priceUsdMonthly} / month
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">
-            Checks Used This Month
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium text-slate-500">
+            Checks Used
           </div>
           <div
             data-testid="quota-used-counter"
-            className="mt-1.5 font-mono text-lg font-bold tabular-nums text-slate-900"
+            className="mt-1.5 font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900"
           >
             {subscription.checksUsed} / {subscription.checksLimit}
           </div>
@@ -454,35 +456,35 @@ export function SubscriptionView({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">
-            Remaining Allowance
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium text-slate-500">
+            Remaining
           </div>
-          <div className="mt-1.5 font-mono text-lg font-bold tabular-nums text-slate-900">
+          <div className="mt-1.5 font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900">
             {remaining} checks
           </div>
-          <div className="mt-1 text-xs text-slate-600">
+          <div className="mt-1 text-[11px] sm:text-xs text-slate-600">
             Resets {new Date(subscription.billingCycleEnd).toLocaleDateString()}
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium text-slate-500">
             Effective Rate
           </div>
-          <div className="mt-1.5 font-mono text-lg font-bold tabular-nums text-slate-900">
+          <div className="mt-1.5 font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900">
             {costPerCheck} / check
           </div>
-          <div className="mt-1 text-xs text-slate-600">
-            Includes web mark scheme search
+          <div className="mt-1 text-[11px] sm:text-xs text-slate-600">
+            Web mark scheme search
           </div>
         </div>
       </div>
 
       {/* Pricing Plans */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-2">
         <div
-          className={`rounded-xl border p-6 flex flex-col justify-between ${
+          className={`rounded-xl border p-4 sm:p-6 flex flex-col justify-between ${
             subscription.planId === 'pro_20'
               ? 'border-blue-800 bg-white'
               : 'border-slate-200 bg-white'
@@ -528,7 +530,7 @@ export function SubscriptionView({
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-slate-600">Exports &amp; study tools</dt>
                 <dd className="font-medium text-slate-900">
-                  Annotated .PDF + Speaking Lab
+                  Annotated .PDF + Analytics
                 </dd>
               </div>
               <div className="flex items-center justify-between py-2.5">
@@ -691,7 +693,7 @@ export function SubscriptionView({
         </div>
 
         <div
-          className={`rounded-xl border p-6 flex flex-col justify-between ${
+          className={`rounded-xl border p-4 sm:p-6 flex flex-col justify-between ${
             subscription.planId === 'starter_free'
               ? 'border-slate-900 bg-white'
               : 'border-slate-200 bg-white'

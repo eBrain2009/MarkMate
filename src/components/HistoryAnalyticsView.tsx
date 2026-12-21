@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Download,
   FileCheck2,
+  FileDown,
   Lightbulb,
   Search,
   Sparkles,
@@ -23,6 +24,7 @@ import {
   type HistoryScope,
   type HistoryTimeframe,
 } from '../utils/analytics';
+import { ExportPdfModal } from './ExportPdfModal';
 
 interface HistoryAnalyticsViewProps {
   user: User | null;
@@ -278,6 +280,10 @@ export function HistoryAnalyticsView({
   const [timeframe, setTimeframe] = useState<HistoryTimeframe>('all');
   const [boardFilter, setBoardFilter] = useState<ExamBoard | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [exportTarget, setExportTarget] = useState<{
+    paper: PastPaper;
+    pageNumber: number;
+  } | null>(null);
 
   const allHistoryRecords = useMemo(
     () =>
@@ -412,19 +418,19 @@ export function HistoryAnalyticsView({
       )}
 
       {/* Filter Bar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
           <div
             role="tablist"
             aria-label="History scope"
-            className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+            className="grid grid-cols-2 sm:inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
           >
             <button
               type="button"
               role="tab"
               aria-selected={scope === 'mine'}
               onClick={() => setScope('mine')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] sm:min-h-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 scope === 'mine'
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -437,7 +443,7 @@ export function HistoryAnalyticsView({
               role="tab"
               aria-selected={scope === 'all'}
               onClick={() => setScope('all')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] sm:min-h-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 scope === 'all'
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -450,7 +456,7 @@ export function HistoryAnalyticsView({
           <div
             role="tablist"
             aria-label="Timeframe"
-            className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+            className="grid grid-cols-3 sm:inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
           >
             {(
               [
@@ -465,7 +471,7 @@ export function HistoryAnalyticsView({
                 role="tab"
                 aria-selected={timeframe === tf.id}
                 onClick={() => setTimeframe(tf.id)}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`min-h-[36px] sm:min-h-0 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   timeframe === tf.id
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -485,7 +491,7 @@ export function HistoryAnalyticsView({
             id="history-board-filter"
             value={boardFilter}
             onChange={(e) => setBoardFilter(e.target.value as ExamBoard | 'All')}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-800 focus:outline-none"
+            className="min-h-[40px] sm:min-h-0 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:py-1.5 text-sm sm:text-xs font-medium text-slate-700 focus:border-blue-800 focus:outline-none"
           >
             {BOARD_FILTERS.map((board) => (
               <option key={board} value={board}>
@@ -494,7 +500,7 @@ export function HistoryAnalyticsView({
             ))}
           </select>
 
-          <div className="relative min-w-[200px]">
+          <div className="relative w-full sm:min-w-[200px]">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
               aria-hidden="true"
@@ -508,51 +514,51 @@ export function HistoryAnalyticsView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search code or subject..."
-              className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
+              className="w-full rounded-lg border border-slate-200 bg-white py-2 sm:py-1.5 pl-8 pr-3 text-base sm:text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
             />
           </div>
         </div>
       </div>
 
-      {/* 4-Column KPI Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium uppercase tracking-wider text-slate-500">
+      {/* 4-Column KPI Strip (2x2 on Phone) */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-slate-500">
             Average Accuracy
           </div>
-          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+          <div className="mt-2 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
             {metrics.overallAccuracyPct !== null
               ? `${metrics.overallAccuracyPct}%`
               : '—'}
           </div>
-          <div className="mt-1 font-mono text-xs tabular-nums text-slate-500">
+          <div className="mt-1 font-mono text-[11px] sm:text-xs tabular-nums text-slate-500">
             {metrics.totalMarksPossible > 0
               ? `${metrics.totalMarksAwarded}/${metrics.totalMarksPossible} total marks`
               : 'No scored marks yet'}
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium uppercase tracking-wider text-slate-500">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-slate-500">
             Checks Recorded
           </div>
-          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+          <div className="mt-2 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
             {metrics.totalChecks}
           </div>
-          <div className="mt-1 font-mono text-xs tabular-nums text-slate-500">
+          <div className="mt-1 font-mono text-[11px] sm:text-xs tabular-nums text-slate-500">
             {metrics.activeBoardsCount}{' '}
             {metrics.activeBoardsCount === 1 ? 'board' : 'boards'} ·{' '}
-            {metrics.totalSourcesGrounded} web sources
+            {metrics.totalSourcesGrounded} sources
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium uppercase tracking-wider text-slate-500">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-slate-500">
             Score Trajectory
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
+          <div className="mt-2 flex items-baseline gap-1.5 sm:gap-2">
             <span
-              className={`font-mono text-2xl font-semibold tabular-nums ${
+              className={`font-mono text-xl sm:text-2xl font-semibold tabular-nums ${
                 metrics.recentTrendDeltaPct === null
                   ? 'text-slate-900'
                   : metrics.recentTrendDeltaPct >= 3
@@ -579,19 +585,19 @@ export function HistoryAnalyticsView({
                 />
               ))}
           </div>
-          <div className="mt-1 text-xs font-medium text-slate-600">
+          <div className="mt-1 text-[11px] sm:text-xs font-medium text-slate-600">
             {trendLabel}
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium uppercase tracking-wider text-slate-500">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-slate-500">
             Best Performance
           </div>
-          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+          <div className="mt-2 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
             {metrics.bestScorePct !== null ? `${metrics.bestScorePct}%` : '—'}
           </div>
-          <div className="mt-1 truncate text-xs text-slate-500">
+          <div className="mt-1 truncate text-[11px] sm:text-xs text-slate-500">
             {metrics.bestPaperCode || 'Run a check to set baseline'}
           </div>
         </div>
@@ -927,14 +933,36 @@ export function HistoryAnalyticsView({
                         {formatShortDate(rec.checkedAt)}
                       </td>
                       <td className="px-6 py-3.5 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => onOpenPaper(rec.paperId)}
-                          className="inline-flex items-center gap-1 font-semibold text-blue-800 hover:underline"
-                        >
-                          <span>Open in Studio</span>
-                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
+                        <div className="inline-flex items-center gap-3">
+                          {(() => {
+                            const matchPaper = papers.find((p) => p.id === rec.paperId);
+                            if (!matchPaper) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExportTarget({
+                                    paper: matchPaper,
+                                    pageNumber: rec.pageNumber,
+                                  })
+                                }
+                                title={`Export ${rec.paperTitle} annotated PDF`}
+                                className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:text-slate-900"
+                              >
+                                <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>PDF</span>
+                              </button>
+                            );
+                          })()}
+                          <button
+                            type="button"
+                            onClick={() => onOpenPaper(rec.paperId)}
+                            className="inline-flex items-center gap-1 font-semibold text-blue-800 hover:underline"
+                          >
+                            <span>Open in Studio</span>
+                            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -944,6 +972,15 @@ export function HistoryAnalyticsView({
           </div>
         )}
       </section>
+
+      {exportTarget && (
+        <ExportPdfModal
+          open
+          paper={exportTarget.paper}
+          currentPageNumber={exportTarget.pageNumber}
+          onClose={() => setExportTarget(null)}
+        />
+      )}
     </div>
   );
 }

@@ -8,15 +8,83 @@ export type ExamBoard =
 
 export type AiModelPreference = 'auto-free' | 'deepseek-free';
 
+export type ExaminerCheckMode = 'preview' | 'full';
+
 export type AnnotationKind =
   | 'tick'
   | 'cross'
   | 'circle'
   | 'underline'
   | 'note'
-  | 'stamp';
+  | 'stamp'
+  | 'graph';
 
 export type AnnotationTone = 'awarded' | 'deducted' | 'guidance';
+
+export interface ExaminerGraphPoint {
+  x: number;
+  y: number;
+}
+
+export interface ExaminerGraphSeries {
+  label?: string;
+  /** Safe math expression in x, e.g. "x^2 - 4*x + 3" or "2*sin(x)" */
+  expression?: string;
+  /** Explicit coordinate pairs when an analytical expression is not used */
+  points?: ExaminerGraphPoint[];
+  style?: 'solid' | 'dashed' | 'dotted';
+  color?: 'blue' | 'red' | 'green' | 'slate';
+}
+
+export interface ExaminerGraphKeyPoint {
+  x: number;
+  y: number;
+  label: string;
+}
+
+export interface ExaminerGraphAsymptote {
+  axis: 'x' | 'y';
+  value: number;
+  label?: string;
+}
+
+export interface ExaminerGraphSpec {
+  title?: string;
+  xLabel?: string;
+  yLabel?: string;
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  series: ExaminerGraphSeries[];
+  keyPoints?: ExaminerGraphKeyPoint[];
+  asymptotes?: ExaminerGraphAsymptote[];
+}
+
+export interface OcrWordBox {
+  text: string;
+  /** Normalized 0..1000 bounding box */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  confidence?: number;
+}
+
+export interface OcrLineBox {
+  id: string;
+  text: string;
+  /** Normalized 0..1000 bounding box */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface PageOcrLayout {
+  words: OcrWordBox[];
+  lines: OcrLineBox[];
+}
 
 export interface ExaminerAnnotation {
   id: string;
@@ -27,11 +95,17 @@ export interface ExaminerAnnotation {
   x: number;
   /** Normalized 0..1000 vertical coordinate */
   y: number;
-  /** Normalized 0..1000 width for circles/underlines */
+  /** Normalized 0..1000 width for circles/underlines/graphs */
   width?: number;
-  /** Normalized 0..1000 height for circles */
+  /** Normalized 0..1000 height for circles/graphs */
   height?: number;
   tone: AnnotationTone;
+  /** Short exact text/number snippet on the page this mark anchors to */
+  anchorText?: string;
+  /** True when deterministically snapped to a real OCR word or line bounding box */
+  ocrGrounded?: boolean;
+  /** Optional structured graph spec rendered cleanly on the paper when kind === 'graph' */
+  graphSpec?: ExaminerGraphSpec;
 }
 
 export interface MarkingSchemeSource {
@@ -139,68 +213,3 @@ export interface SubscriptionState {
   ledger: CheckLedgerEntry[];
 }
 
-export type SpeakingExamBoardId =
-  | 'cambridge_0510'
-  | 'ielts_speaking'
-  | 'cambridge_c1'
-  | 'edexcel_spoken'
-  | 'aqa_spoken';
-
-export type SpeakingVoiceName = 'Zephyr' | 'Kore' | 'Puck' | 'Charon' | 'Fenrir';
-
-export interface SpeakingRubricCriterion {
-  criterion: string;
-  maxMarks: number;
-  descriptor: string;
-}
-
-export interface SpeakingExamScript {
-  id: string;
-  examBoardId: SpeakingExamBoardId;
-  examBoardLabel: string;
-  examCode: string;
-  topicTitle: string;
-  part1Warmup: string[];
-  part2CueCard: string;
-  part2Bullets: string[];
-  part3Discussion: string[];
-  rubricCriteria: SpeakingRubricCriterion[];
-  totalMarks: number;
-  sources: MarkingSchemeSource[];
-  isCustom?: boolean;
-}
-
-export interface SpeakingTranscriptTurn {
-  id: string;
-  speaker: 'examiner' | 'candidate';
-  text: string;
-  timestampSec: number;
-}
-
-export interface SpeakingCriterionScore {
-  criterion: string;
-  awarded: number;
-  max: number;
-  evidenceQuote: string;
-  examinerFeedback: string;
-}
-
-export interface SpeakingEvaluationResult {
-  overallAwarded: number;
-  overallMax: number;
-  cefrBand: string;
-  overallVerdict: string;
-  criteria: SpeakingCriterionScore[];
-  strengths: string[];
-  improvements: string[];
-}
-
-export interface SpeakingSessionRecord extends SpeakingEvaluationResult {
-  id: string;
-  userId: string;
-  examBoard: string;
-  scriptTitle: string;
-  durationSeconds: number;
-  transcript: SpeakingTranscriptTurn[];
-  createdAt: string;
-}

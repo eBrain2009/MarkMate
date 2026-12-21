@@ -3,11 +3,8 @@ import type {
   ExaminerAnnotation,
   MarkingCriterion,
   MarkingSchemeSource,
+  PageOcrLayout,
   PastPaper,
-  SpeakingEvaluationResult,
-  SpeakingExamBoardId,
-  SpeakingExamScript,
-  SpeakingTranscriptTurn,
 } from '../types.ts';
 import {
   buildExamSearchQueries,
@@ -27,14 +24,14 @@ import {
   sanitizeSecretValue,
 } from '../utils/openrouter.ts';
 import {
+  formatOcrPromptMap,
+  groundAnnotationsWithOcr,
+} from '../utils/ocrGrounding.ts';
+import {
   buildMarkSchemeQuery,
   sanitizeAnnotations,
   summarizePageScore,
 } from '../utils/papers.ts';
-import {
-  getSpeakingPreset,
-  sanitizeSpeakingEvaluation,
-} from '../utils/speaking.ts';
 
 export interface ExaminerCheckResult {
   markSchemeSummary: string;
@@ -514,7 +511,7 @@ async function callOpenRouterStructuredJson<T>(params: {
   }
 }
 
-const SINGLE_PAGE_ANNOTATION_SCHEMA: Record<string, unknown> = {
+export const SINGLE_PAGE_ANNOTATION_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
   properties: {
@@ -526,23 +523,87 @@ const SINGLE_PAGE_ANNOTATION_SCHEMA: Record<string, unknown> = {
         properties: {
           kind: {
             type: 'string',
-            description: 'One of: tick, cross, circle, underline, note, stamp',
+            description: 'One of: tick, cross, circle, underline, note, stamp, graph',
           },
           markCode: {
             type: 'string',
-            description: 'Examiner code e.g. M1, A1, B1, A0, 0/1',
+            description: 'Examiner code e.g. M1, A1, B1, A0, 0/1, GRAPH',
           },
           label: {
             type: 'string',
-            description: 'Concise examiner remark for this step',
+            description: 'Concise examiner remark for this step or graph',
           },
           x: { type: 'number', description: 'Horizontal coordinate 0..1000' },
           y: { type: 'number', description: 'Vertical coordinate 0..1000' },
-          width: { type: 'number', description: 'Optional width 40..400' },
-          height: { type: 'number', description: 'Optional height 28..180' },
+          width: { type: 'number', description: 'Optional width 40..520 (340 recommended for graph)' },
+          height: { type: 'number', description: 'Optional height 28..420 (215 recommended for graph)' },
+          anchorText: {
+            type: 'string',
+            description:
+              'Exact short word/equation phrase copied from the OCR line map or page that this mark attaches to',
+          },
           tone: {
             type: 'string',
             description: 'One of: awarded, deducted, guidance',
+          },
+          graphSpec: {
+            type: 'object',
+            description:
+              'Required when kind is graph. Defines the corrected curve(s) to plot cleanly on the paper.',
+            properties: {
+              title: { type: 'string' },
+              xLabel: { type: 'string' },
+              yLabel: { type: 'string' },
+              xMin: { type: 'number' },
+              xMax: { type: 'number' },
+              yMin: { type: 'number' },
+              yMax: { type: 'number' },
+              series: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    expression: {
+                      type: 'string',
+                      description:
+                        'Safe math formula in x, e.g. "x^2 - 4x + 3", "sin(x)", "1/x", "2*exp(-x)"',
+                    },
+                    points: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: { x: { type: 'number' }, y: { type: 'number' } },
+                      },
+                    },
+                    style: { type: 'string', description: 'solid | dashed | dotted' },
+                    color: { type: 'string', description: 'red | emerald | amber | slate' },
+                  },
+                },
+              },
+              keyPoints: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    x: { type: 'number' },
+                    y: { type: 'number' },
+                    label: { type: 'string' },
+                  },
+                },
+              },
+              asymptotes: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    axis: { type: 'string', description: 'x or y' },
+                    value: { type: 'number' },
+                    label: { type: 'string' },
+                  },
+                },
+              },
+            },
           },
         },
         required: ['kind', 'markCode', 'label', 'x', 'y', 'tone'],
@@ -608,68 +669,11 @@ const BATCH_ANNOTATION_SCHEMA: Record<string, unknown> = {
   required: ['pageResults'],
 };
 
-const SPEAKING_SCRIPT_SCHEMA: Record<string, unknown> = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    topicTitle: { type: 'string' },
-    part1Warmup: { type: 'array', items: { type: 'string' } },
-    part2CueCard: { type: 'string' },
-    part2Bullets: { type: 'array', items: { type: 'string' } },
-    part3Discussion: { type: 'array', items: { type: 'string' } },
-  },
-  required: [
-    'topicTitle',
-    'part1Warmup',
-    'part2CueCard',
-    'part2Bullets',
-    'part3Discussion',
-  ],
-};
-
-const SPEAKING_EVALUATION_SCHEMA: Record<string, unknown> = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    cefrBand: { type: 'string' },
-    overallVerdict: { type: 'string' },
-    criteria: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          criterion: { type: 'string' },
-          awarded: { type: 'number' },
-          max: { type: 'number' },
-          evidenceQuote: { type: 'string' },
-          examinerFeedback: { type: 'string' },
-        },
-        required: [
-          'criterion',
-          'awarded',
-          'max',
-          'evidenceQuote',
-          'examinerFeedback',
-        ],
-      },
-    },
-    strengths: { type: 'array', items: { type: 'string' } },
-    improvements: { type: 'array', items: { type: 'string' } },
-  },
-  required: [
-    'cefrBand',
-    'overallVerdict',
-    'criteria',
-    'strengths',
-    'improvements',
-  ],
-};
-
 export async function runExaminerCheckWithWebSearch(params: {
   paper: PastPaper;
   pageNumber: number;
   pageImageDataUrl: string;
+  ocrLayout?: PageOcrLayout;
   focusNote?: string;
   aiModelPreference?: AiModelPreference;
   env?: OpenRouterRuntimeEnv;
@@ -713,18 +717,31 @@ export async function runExaminerCheckWithWebSearch(params: {
     schemeRes.text ||
     `AI Examiner marking criteria prepared for ${params.paper.board} ${params.paper.paperCode}.`;
 
+  const ocrPromptMap = formatOcrPromptMap(params.ocrLayout, 60);
   const annotationPrompt = [
     `You are a senior ${params.paper.board} examiner marking page ${params.pageNumber} of ${params.paper.subject} (${params.paper.paperCode}, ${params.paper.session}).`,
     `Use the following marking scheme guidance to mark every question and student working visible on this page:`,
     `--- MARKING SCHEME ---`,
     markSchemeSummary,
     `--- END MARKING SCHEME ---`,
+    ocrPromptMap
+      ? [
+          `--- OCR TEXT COORDINATE MAP (0..1000 grid) ---`,
+          ocrPromptMap,
+          `--- END OCR MAP ---`,
+          `Use these exact OCR line coordinates to anchor marks cleanly. Always set 'anchorText' to the exact short word or phrase from the line where the mark belongs so ticks, crosses, circles, and underlines snap precisely onto the paper.`,
+        ].join('\n')
+      : '',
     params.focusNote ? `Student note: ${params.focusNote}` : '',
-    `Return valid JSON matching the schema with precise spatial annotations on a 0..1000 coordinate grid (x from left 0 to right 1000, y from top 0 to bottom 1000):`,
-    `- Place 'tick' annotations with markCode (like 'M1', 'A1', 'B1') near the right margin (x ~ 660-760) aligned vertically with correct steps.`,
-    `- Place 'circle' annotations with width (120-260) and height (32-60) directly over an arithmetic/sign/method error.`,
-    `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') near incorrect conclusions.`,
-    `- Place concise 'note' annotations in the margin explaining exact mark scheme deductions or full-mark confirmations.`,
+    `Return valid JSON matching the schema with authentic, human-like examiner annotations on a 0..1000 coordinate grid (x left 0 to right 1000, y top 0 to bottom 1000):`,
+    `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural (e.g. "Good method — M1", "Sign slip: −(−3) = +3", "Missing unit (m/s²)", "Give final answer to 3 s.f.").`,
+    `- Place 'tick' annotations with markCode (like 'M1', 'A1', 'B1') near the right end of correct steps.`,
+    `- Place 'circle' annotations (width 120-260, height 32-60) directly around an arithmetic, sign, word, or method error.`,
+    `- Place 'underline' annotations directly under key phrases, formulas, or final answers.`,
+    `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') beside incorrect conclusions.`,
+    `- ALWAYS include handwritten-style margin 'note' annotations explaining why marks were earned or lost and giving one quick hint for improvement where appropriate.`,
+    `- Use 'stamp' annotations sparingly (e.g. '3/4' or '2/3') next to a finished question part to show its sub-total.`,
+    `- When a question asks to sketch, plot, or interpret a graph (or the student drew an incorrect curve/intercept/asymptote), add a 'graph' annotation (width 340, height 215, placed in clear open space beside or below the question) with 'graphSpec' containing title, xLabel, yLabel, xMin, xMax, yMin, yMax, series (safe expression in x like "x^2 - 4x + 3", "sin(x)", "1/x", or explicit points), keyPoints (vertex/intercepts), and asymptotes.`,
     `Also return a per-question 'criteria' array with awardedMarks, maxMarks, schemePoints, and examinerNote.`,
   ]
     .filter(Boolean)
@@ -749,7 +766,10 @@ export async function runExaminerCheckWithWebSearch(params: {
     env: params.env,
   });
 
-  const annotations = sanitizeAnnotations(parsed.annotations ?? []);
+  const annotations = groundAnnotationsWithOcr(
+    sanitizeAnnotations(parsed.annotations ?? []),
+    params.ocrLayout
+  );
   const criteria: MarkingCriterion[] = Array.isArray(parsed.criteria)
     ? parsed.criteria.map((c) => ({
         question: String(c.question ?? 'Question'),
@@ -834,7 +854,11 @@ export async function searchPaperMarkScheme(params: {
 export async function annotatePaperPageBatch(params: {
   paper: PastPaper;
   markSchemeSummary: string;
-  pages: Array<{ pageNumber: number; pageImageDataUrl: string }>;
+  pages: Array<{
+    pageNumber: number;
+    pageImageDataUrl: string;
+    ocrLayout?: PageOcrLayout;
+  }>;
   focusNote?: string;
   aiModelPreference?: AiModelPreference;
   env?: OpenRouterRuntimeEnv;
@@ -842,6 +866,9 @@ export async function annotatePaperPageBatch(params: {
   if (params.pages.length === 0) return [];
 
   const pageNumbersList = params.pages.map((p) => p.pageNumber).join(', ');
+  const hasAnyOcr = params.pages.some(
+    (p) => Boolean(formatOcrPromptMap(p.ocrLayout, 1))
+  );
   const instructionText = [
     `You are a senior ${params.paper.board} examiner marking pages [${pageNumbersList}] of ${params.paper.subject} (${params.paper.paperCode}, ${params.paper.session}).`,
     `Use this AI-prepared marking scheme guidance to mark every question and student working visible on EACH page image provided below:`,
@@ -852,10 +879,17 @@ export async function annotatePaperPageBatch(params: {
     `Instructions per page:`,
     `- Output one item inside 'pageResults' for EVERY page number in [${pageNumbersList}].`,
     `- Coordinates are on a 0..1000 grid (x left->right, y top->bottom).`,
-    `- Place 'tick' annotations with markCode ('M1', 'A1', 'B1', etc.) near x ~ 660-760 aligned vertically with correct steps.`,
-    `- Place 'circle' annotations (width 120-260, height 32-60) directly over an error.`,
-    `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') near wrong conclusions.`,
-    `- Place concise 'note' annotations in the margin explaining exact deductions or full-mark confirmations.`,
+    hasAnyOcr
+      ? `- Each page below may include an OCR TEXT COORDINATE MAP. Always set 'anchorText' to the exact short word or phrase from that page's OCR map so ticks, crosses, circles, and underlines snap onto exact text positions.`
+      : `- When helpful, set 'anchorText' to the exact short word or phrase on the page where the mark attaches.`,
+    `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural (e.g. "Good setup — M1", "Sign slip here", "Missing unit", "Round to 3 s.f.").`,
+    `- Place 'tick' annotations with markCode ('M1', 'A1', 'B1', etc.) near the right end of correct steps.`,
+    `- Place 'circle' annotations (width 120-260, height 32-60) directly around an error.`,
+    `- Place 'underline' annotations directly under key phrases, equations, or final answers.`,
+    `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') beside wrong conclusions.`,
+    `- ALWAYS add concise margin 'note' annotations explaining why marks were earned or lost and a practical tip when marks are dropped.`,
+    `- Use 'stamp' annotations (e.g. '3/4') near the end of a completed question part.`,
+    `- When a question involves sketching/plotting a graph or fixing a student's graph error, add a 'graph' annotation (width 340, height 215, in open space) with 'graphSpec' containing title, xLabel, yLabel, xMin, xMax, yMin, yMax, series (safe math expression in x or points), keyPoints, and asymptotes.`,
     `- If a page is strictly a cover sheet, blank lined sheet, or formula reference page with zero candidate solutions or questions, return an informative 'note' ('INFO', tone: 'guidance') and empty criteria [].`,
   ]
     .filter(Boolean)
@@ -869,7 +903,13 @@ export async function annotatePaperPageBatch(params: {
   for (const p of params.pages) {
     if (!isValidInlineImageDataUrl(p.pageImageDataUrl)) continue;
     imageCount += 1;
-    segments.push({ kind: 'text', text: `--- PAGE ${p.pageNumber} ---` });
+    const pageOcrMap = formatOcrPromptMap(p.ocrLayout, 50);
+    segments.push({
+      kind: 'text',
+      text: pageOcrMap
+        ? `--- PAGE ${p.pageNumber} ---\nOCR TEXT COORDINATE MAP (0..1000 grid):\n${pageOcrMap}`
+        : `--- PAGE ${p.pageNumber} ---`,
+    });
     segments.push({ kind: 'image', dataUrl: p.pageImageDataUrl });
   }
 
@@ -916,7 +956,10 @@ export async function annotatePaperPageBatch(params: {
   return params.pages.map((p, idx) => {
     const raw =
       resultMap.get(p.pageNumber) ?? parsed.pageResults?.[idx] ?? {};
-    const annotations = sanitizeAnnotations(raw.annotations ?? []);
+    const annotations = groundAnnotationsWithOcr(
+      sanitizeAnnotations(raw.annotations ?? []),
+      p.ocrLayout
+    );
     const criteria: MarkingCriterion[] = Array.isArray(raw.criteria)
       ? raw.criteria.map((c) => ({
           question: String(c.question ?? 'Question'),
@@ -937,184 +980,4 @@ export async function annotatePaperPageBatch(params: {
       pageScoreTotal: score.total,
     };
   });
-}
-
-export async function prepareEnglishSpeakingScript(params: {
-  examBoardId: SpeakingExamBoardId;
-  topicHint?: string;
-  customScriptText?: string;
-  aiModelPreference?: AiModelPreference;
-  env?: OpenRouterRuntimeEnv;
-}): Promise<SpeakingExamScript> {
-  const preset = getSpeakingPreset(params.examBoardId);
-  const cleanTopic = (params.topicHint ?? '').trim().slice(0, 140);
-  const cleanCustom = (params.customScriptText ?? '').trim().slice(0, 4000);
-
-  let freeSources: MarkingSchemeSource[] = [];
-  let webContext = '';
-  try {
-    const webRes = await searchFreeWeb({
-      query: `${preset.label} ${preset.examCode} English speaking cue card rubric ${cleanTopic || preset.defaultTopicHint}`,
-      wikiQuery: `${preset.label} speaking exam`,
-      maxResults: 4,
-    });
-    freeSources = webRes.sources;
-    webContext = webRes.contextText;
-  } catch {
-    // Optional web enrichment
-  }
-
-  const generationPrompt = cleanCustom
-    ? [
-        `Prepare a ready-to-conduct ${preset.label} (${preset.examCode}) English speaking script directly from the user's supplied script text.`,
-        `STRICT LANGUAGE RULE: Every single question, cue card prompt, bullet point, and title MUST be in natural Standard English.`,
-        webContext ? `Reference links:\n${webContext}` : '',
-        `Preserve the user's supplied speaking script wording faithfully while organizing it into Part 1 warmup questions, a Part 2 cue card with bullets, and Part 3 discussion questions:`,
-        cleanCustom,
-      ]
-        .filter(Boolean)
-        .join('\n\n')
-    : [
-        `You are a senior ${preset.label} (${preset.examCode}) English speaking examiner.`,
-        `Generate an authentic past-paper style English speaking examination script for ${preset.label}:`,
-        `Exam Board: ${preset.label} (${preset.examCode})`,
-        `Topic Focus: ${cleanTopic || preset.defaultTopicHint}`,
-        webContext ? `Free web reference snippets:\n${webContext}` : '',
-        `CRITICAL: Strictly English speaking exam materials only. Every single question, cue card prompt, bullet point, and title MUST be in natural Standard English.`,
-        `Provide Part 1 examiner warm-up questions, the Part 2 candidate cue card with 3-4 bullet points, and Part 3 analytical follow-up discussion questions.`,
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-  const parsed = await callOpenRouterStructuredJson<{
-    topicTitle?: string;
-    part1Warmup?: string[];
-    part2CueCard?: string;
-    part2Bullets?: string[];
-    part3Discussion?: string[];
-  }>({
-    messages: [{ role: 'user', content: generationPrompt }],
-    schemaName: 'speaking_exam_script',
-    schema: SPEAKING_SCRIPT_SCHEMA,
-    context: 'formatting speaking script',
-    reasoningEffort: 'low',
-    aiModelPreference: params.aiModelPreference,
-    requiresVision: false,
-    env: params.env,
-  });
-
-  const part1Warmup = (Array.isArray(parsed.part1Warmup) ? parsed.part1Warmup : [])
-    .map((q) => String(q).trim())
-    .filter(Boolean)
-    .slice(0, 5);
-  const part2Bullets = (Array.isArray(parsed.part2Bullets) ? parsed.part2Bullets : [])
-    .map((b) => String(b).trim())
-    .filter(Boolean)
-    .slice(0, 5);
-  const part3Discussion = (
-    Array.isArray(parsed.part3Discussion) ? parsed.part3Discussion : []
-  )
-    .map((q) => String(q).trim())
-    .filter(Boolean)
-    .slice(0, 5);
-
-  return {
-    id: `spk-script-${Date.now().toString(36)}`,
-    examBoardId: preset.id,
-    examBoardLabel: preset.label,
-    examCode: preset.examCode,
-    topicTitle: (
-      parsed.topicTitle?.trim() ||
-      cleanTopic ||
-      preset.defaultTopicHint
-    ).slice(0, 140),
-    part1Warmup:
-      part1Warmup.length > 0
-        ? part1Warmup
-        : [
-            `Could you tell me a little about your daily experience with ${cleanTopic || preset.defaultTopicHint}?`,
-            'What part of this subject do you find most interesting to discuss in English?',
-          ],
-    part2CueCard:
-      parsed.part2CueCard?.trim() ||
-      `Speak for 1–2 minutes in English about: ${cleanTopic || preset.defaultTopicHint}.`,
-    part2Bullets:
-      part2Bullets.length > 0
-        ? part2Bullets
-        : [
-            'Describe the background or context clearly',
-            'Explain key reasons or personal observations',
-            'Evaluate long-term impact or future outlook',
-          ],
-    part3Discussion:
-      part3Discussion.length > 0
-        ? part3Discussion
-        : [
-            'How might attitudes toward this issue change over the next decade?',
-            'Do schools and communities have a responsibility to guide young people on this topic?',
-          ],
-    rubricCriteria: preset.rubricCriteria,
-    totalMarks: preset.totalMarks,
-    sources: freeSources,
-    isCustom: Boolean(cleanCustom),
-  };
-}
-
-export async function evaluateEnglishSpeakingExam(params: {
-  script: SpeakingExamScript;
-  transcript: SpeakingTranscriptTurn[];
-  durationSeconds: number;
-  env?: OpenRouterRuntimeEnv;
-}): Promise<SpeakingEvaluationResult> {
-  const candidateTurns = params.transcript.filter(
-    (t) => t.speaker === 'candidate' && t.text.trim().length > 0
-  );
-  if (candidateTurns.length === 0) {
-    throw new OpenRouterApiError(
-      400,
-      'No spoken candidate English responses were captured in the transcript yet. Speak with the examiner before ending for grading.'
-    );
-  }
-
-  const formattedTranscript = params.transcript
-    .slice(0, 120)
-    .map(
-      (t) =>
-        `[${Math.floor(t.timestampSec / 60)}:${String(t.timestampSec % 60).padStart(2, '0')}] ${
-          t.speaker === 'examiner' ? 'EXAMINER' : 'CANDIDATE'
-        }: ${t.text}`
-    )
-    .join('\n');
-
-  const rubricPrompt = params.script.rubricCriteria
-    .map((c) => `- ${c.criterion} (Max ${c.maxMarks} marks): ${c.descriptor}`)
-    .join('\n');
-
-  const evaluationPrompt = [
-    `You are an accredited senior English Speaking Examiner marking a completed live oral examination for ${params.script.examBoardLabel} (${params.script.examCode}).`,
-    `EXAM TOPIC: ${params.script.topicTitle}`,
-    `DURATION: ${params.durationSeconds} seconds`,
-    `OFFICIAL RUBRIC CRITERIA (MUST MATCH CRITERION NAMES EXACTLY):`,
-    rubricPrompt,
-    `FULL ORAL EXAM TRANSCRIPT:`,
-    formattedTranscript,
-    `GRADING INSTRUCTIONS:`,
-    `- Evaluate STRICTLY the candidate's spoken English performance (grammar accuracy & range, lexical precision, fluency/coherence, interactive responsiveness, and clarity clues).`,
-    `- Award realistic integer marks (0..maxMarks) per criterion. Do not inflate short or fragmented answers.`,
-    `- For every criterion, include a verbatim short quote from the candidate transcript in 'evidenceQuote' and concrete actionable advice in 'examinerFeedback'.`,
-    `- Provide 'cefrBand' (e.g. 'C1 Effective Operational Proficiency' or 'B2 Upper-Intermediate' or 'IELTS Band 7.5'), a concise 'overallVerdict', 2–4 specific 'strengths', and 2–4 concrete 'improvements'.`,
-  ].join('\n\n');
-
-  const parsed = await callOpenRouterStructuredJson<
-    Partial<SpeakingEvaluationResult>
-  >({
-    messages: [{ role: 'user', content: evaluationPrompt }],
-    schemaName: 'speaking_exam_evaluation',
-    schema: SPEAKING_EVALUATION_SCHEMA,
-    context: 'evaluating speaking exam',
-    reasoningEffort: 'medium',
-    env: params.env,
-  });
-
-  return sanitizeSpeakingEvaluation(parsed, params.script.rubricCriteria);
 }

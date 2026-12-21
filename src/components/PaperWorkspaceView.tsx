@@ -606,7 +606,7 @@ export function PaperWorkspaceView({
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
             {/* Primary PDF Dropzone + Instant Blank Sheets */}
-            <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+            <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5">
               <div
                 onDragOver={(e: DragEvent<HTMLDivElement>) => {
                   e.preventDefault();
@@ -628,7 +628,7 @@ export function PaperWorkspaceView({
                     if (!loadingPdf) fileInputRef.current?.click();
                   }
                 }}
-                className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-14 text-center transition-colors ${
+                className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-10 sm:px-6 sm:py-14 text-center transition-colors ${
                   isDragOver
                     ? 'border-blue-800 bg-blue-50/60'
                     : 'border-slate-300 bg-slate-50 hover:border-blue-800 hover:bg-slate-100/70'
@@ -671,11 +671,11 @@ export function PaperWorkspaceView({
                 <p className="text-xs font-semibold text-slate-900 mb-2.5">
                   Or start solving right away on a blank sheet
                 </p>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
                   <button
                     type="button"
                     onClick={() => handleStartBlankSheet('lined')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center sm:justify-start gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     <FileText
                       className="h-3.5 w-3.5 text-blue-800"
@@ -686,7 +686,7 @@ export function PaperWorkspaceView({
                   <button
                     type="button"
                     onClick={() => handleStartBlankSheet('grid')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center sm:justify-start gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     <FileText
                       className="h-3.5 w-3.5 text-emerald-700"
@@ -697,7 +697,7 @@ export function PaperWorkspaceView({
                   <button
                     type="button"
                     onClick={() => handleStartBlankSheet('none')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center sm:justify-start gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     <FileText
                       className="h-3.5 w-3.5 text-slate-600"
@@ -710,7 +710,7 @@ export function PaperWorkspaceView({
             </div>
 
             {/* Right: Open an Existing Paper from Library */}
-            <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+            <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-sm font-semibold text-slate-900">
                   Open from Library
@@ -767,8 +767,8 @@ export function PaperWorkspaceView({
       ) : (
         /* VIEW 2: Active Single-Page Paper Studio (Unified Header + Solve & Write / AI Check & Marks) */
         <>
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:px-5 sm:py-3.5 space-y-3">
-            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 sm:px-5 sm:py-3">
+            <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
               {/* Left: Title + Quiet Metadata + Optional Details Button */}
               <div className="min-w-0 flex-1">
                 {isLocalDraftPaperId(activePaper.id) ? (
@@ -832,7 +832,7 @@ export function PaperWorkspaceView({
               <div
                 role="tablist"
                 aria-label="Paper workspace mode"
-                className="inline-flex self-start xl:self-auto items-center gap-1 rounded-lg bg-slate-100 p-1 shrink-0"
+                className="grid grid-cols-2 w-full xl:inline-flex xl:w-auto items-center gap-1 rounded-lg bg-slate-100 p-1 shrink-0"
               >
                 <button
                   type="button"
@@ -840,7 +840,7 @@ export function PaperWorkspaceView({
                   aria-selected={mode === 'solve'}
                   disabled={preparingMode}
                   onClick={() => void handleSwitchMode('solve')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex min-h-[38px] xl:min-h-0 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     mode === 'solve'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -856,7 +856,7 @@ export function PaperWorkspaceView({
                   aria-selected={mode === 'check'}
                   disabled={preparingMode}
                   onClick={() => void handleSwitchMode('check')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex min-h-[38px] xl:min-h-0 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     mode === 'check'
                       ? 'bg-white text-blue-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -868,7 +868,7 @@ export function PaperWorkspaceView({
               </div>
 
               {/* Right: Open New PDF + Save to Library */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center justify-between xl:justify-end gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -877,7 +877,7 @@ export function PaperWorkspaceView({
                     }
                     setShowPicker(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[36px] xl:min-h-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
                 >
                   <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Open / New PDF</span>
@@ -888,7 +888,7 @@ export function PaperWorkspaceView({
                     type="button"
                     disabled={savingToLibrary}
                     onClick={() => void persistPaperToLibrary()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[36px] xl:min-h-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     {savingToLibrary ? (
                       <Loader2
@@ -913,7 +913,7 @@ export function PaperWorkspaceView({
 
             {/* Optional Lightweight Details Strip (only when clicked on draft) */}
             {showDetails && isLocalDraftPaperId(activePaper.id) && (
-              <div className="border-t border-slate-100 pt-3 space-y-3">
+              <div className="mt-3 border-t border-slate-100 pt-3 space-y-3">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                   <div>
                     <label

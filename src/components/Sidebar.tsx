@@ -5,7 +5,6 @@ import {
   CreditCard,
   LogIn,
   LogOut,
-  Mic,
   PenTool,
   UserRound,
 } from 'lucide-react';
@@ -16,7 +15,6 @@ import { MarkMateLogo } from './MarkMateLogo';
 export type WorkspaceTab =
   | 'library'
   | 'studio'
-  | 'speaking'
   | 'history'
   | 'profile'
   | 'billing';
@@ -38,7 +36,6 @@ const NAV_ITEMS: ReadonlyArray<{
 }> = [
   { id: 'library', label: 'Shared Library', icon: BookOpen },
   { id: 'studio', label: 'Paper Studio', icon: PenTool },
-  { id: 'speaking', label: 'Speaking Lab', icon: Mic },
   { id: 'history', label: 'History & Analytics', icon: BarChart3 },
   { id: 'profile', label: 'My Channel', icon: UserRound },
   { id: 'billing', label: 'Plan & Usage', icon: CreditCard },
@@ -215,58 +212,67 @@ export function Sidebar({
         </div>
       </aside>
 
-      {/* Mobile Compact Navigation Bar (<= 15% viewport height) */}
-      <div className="lg:hidden border-b border-slate-200 bg-white px-4 py-2.5">
-        <div className="flex items-center justify-between gap-3">
+      {/* Mobile Compact Sticky Top App Bar (48px) */}
+      <header className="lg:hidden sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 backdrop-blur-md px-4">
+        <button
+          type="button"
+          onClick={() => onSelectTab('library')}
+          className="text-left rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
+        >
+          <MarkMateLogo size={22} wordmarkClassName="text-base" />
+        </button>
+
+        <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0">
           <button
             type="button"
-            onClick={() => onSelectTab('library')}
-            className="text-left rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
+            onClick={() => onSelectTab('billing')}
+            className="rounded-md px-1.5 py-1 hover:bg-slate-100 text-slate-700"
+            aria-label={`${subscription.checksUsed} of ${subscription.checksLimit} monthly checks used`}
           >
-            <MarkMateLogo size={24} wordmarkClassName="text-lg" />
+            {subscription.checksUsed}/{subscription.checksLimit} checks
           </button>
-          <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0">
-            <span>
-              {subscription.checksUsed}/{subscription.checksLimit} checks
-            </span>
-            <span aria-hidden="true">·</span>
-            {user ? (
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="font-sans font-medium text-slate-700 hover:text-slate-900"
-              >
-                Sign out
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onRequireAuth}
-                className="font-sans font-semibold text-blue-800 hover:underline"
-              >
-                Sign in
-              </button>
-            )}
-          </div>
+          <span aria-hidden="true" className="text-slate-300">
+            ·
+          </span>
+          {user ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex min-h-[34px] items-center rounded-md px-1.5 font-sans font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+            >
+              Sign out
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onRequireAuth}
+              className="inline-flex min-h-[34px] items-center rounded-lg bg-slate-900 px-3 font-sans text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              Sign in
+            </button>
+          )}
         </div>
-        <nav
-          aria-label="Mobile workspace tabs"
-          className="mt-2 grid grid-cols-6 gap-1"
-        >
+      </header>
+
+      {/* Mobile Fixed Bottom Thumb-Zone Tab Bar (56px, total sticky height ~12% viewport) */}
+      <nav
+        aria-label="Mobile workspace tabs"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid h-14 grid-cols-5 items-stretch px-1">
           {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
             const isActive = activeTab === item.id;
             const mobileLabel =
               item.id === 'library'
                 ? 'Library'
                 : item.id === 'studio'
                   ? 'Studio'
-                  : item.id === 'speaking'
-                    ? 'Speak'
-                    : item.id === 'history'
-                      ? 'History'
-                      : item.id === 'profile'
-                        ? 'Channel'
-                        : 'Plan';
+                  : item.id === 'history'
+                    ? 'History'
+                    : item.id === 'profile'
+                      ? 'Channel'
+                      : 'Plan';
             return (
               <button
                 key={item.id}
@@ -274,18 +280,29 @@ export function Sidebar({
                 onClick={() => handleNavClick(item.id)}
                 aria-current={isActive ? 'page' : undefined}
                 aria-label={item.label}
-                className={`px-0.5 py-1.5 text-[10.5px] font-medium rounded-md text-center transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-[10px] leading-tight transition-colors whitespace-nowrap shrink-0 ${
                   isActive
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'font-semibold text-blue-800'
+                    : 'font-medium text-slate-500 hover:text-slate-900'
                 }`}
               >
-                {mobileLabel}
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-6 rounded-full bg-blue-800"
+                  />
+                )}
+                <Icon
+                  className="h-[18px] w-[18px] shrink-0"
+                  strokeWidth={isActive ? 2.25 : 1.75}
+                  aria-hidden="true"
+                />
+                <span>{mobileLabel}</span>
               </button>
             );
           })}
-        </nav>
-      </div>
+        </div>
+      </nav>
     </>
   );
 }

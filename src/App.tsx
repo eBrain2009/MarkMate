@@ -3,12 +3,12 @@ import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthPage } from './components/AuthPage';
 import { HistoryAnalyticsView } from './components/HistoryAnalyticsView';
+import { LandingPage } from './components/LandingPage';
 import { LibraryView } from './components/LibraryView';
 import { MarkMateMark } from './components/MarkMateLogo';
 import { PaperWorkspaceView } from './components/PaperWorkspaceView';
 import { ProfileView } from './components/ProfileView';
 import { Sidebar, type WorkspaceTab } from './components/Sidebar';
-import { SpeakingLabView } from './components/SpeakingLabView';
 import {
   SubscriptionView,
   type DodoStatus,
@@ -70,6 +70,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [explorePublic, setExplorePublic] = useState(initialBrowse);
+  const [unauthView, setUnauthView] = useState<'landing' | 'auth'>('landing');
+  const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>('signin');
   const [verificationTick, setVerificationTick] = useState(0);
 
   const [firestorePapers, setFirestorePapers] = useState<PastPaper[]>([]);
@@ -429,11 +431,18 @@ export default function App() {
   async function handleSignOut() {
     await signOut(auth);
     setExplorePublic(false);
+    setUnauthView('landing');
     setLocalOverlayMap({});
     setEngagementMap({});
     setFirestorePapers([]);
     setSelectedProfileUid(null);
     setActiveTab('library');
+  }
+
+  function openAuth(mode: 'signin' | 'signup') {
+    setAuthInitialMode(mode);
+    setUnauthView('auth');
+    setExplorePublic(false);
   }
 
   async function handleVerificationRefreshed() {
@@ -461,14 +470,42 @@ export default function App() {
     );
   }
 
-  // Show minimal split-screen AuthPage when signed out (or unverified) unless browsing public library
+  const previewBanner = (
+    <div
+      role="status"
+      aria-live="polite"
+      className="w-full border-b border-slate-800 bg-slate-900 px-4 py-2 text-center text-xs sm:text-[13px] font-medium tracking-tight text-slate-100"
+    >
+      Preview of MarkMate. Stable will be available soon.
+    </div>
+  );
+
+  // Show LandingPage by default when signed out; open AuthPage for Sign In / Sign Up or email verification
   if (!inWorkspace) {
+    if (unauthView === 'landing' && !(user && !user.emailVerified)) {
+      return (
+        <>
+          {previewBanner}
+          <LandingPage
+            onSignIn={() => openAuth('signin')}
+            onStartFree={() => openAuth('signup')}
+            onBrowseLibrary={() => setExplorePublic(true)}
+          />
+        </>
+      );
+    }
+
     return (
-      <AuthPage
-        currentUser={user}
-        onExplorePublic={() => setExplorePublic(true)}
-        onVerificationRefreshed={handleVerificationRefreshed}
-      />
+      <>
+        {previewBanner}
+        <AuthPage
+          currentUser={user}
+          initialMode={authInitialMode}
+          onBackToHome={() => setUnauthView('landing')}
+          onExplorePublic={() => setExplorePublic(true)}
+          onVerificationRefreshed={handleVerificationRefreshed}
+        />
+      </>
     );
   }
 
@@ -477,30 +514,30 @@ export default function App() {
       ? 'Shared Library'
       : activeTab === 'studio'
         ? `Paper Studio${selectedPaper ? ` / ${selectedPaper.paperCode}` : ''}`
-        : activeTab === 'speaking'
-          ? 'English Speaking Lab'
-          : activeTab === 'history'
-            ? 'History & Analytics'
-            : activeTab === 'profile'
-              ? 'Creator Channel'
-              : 'Plan & Usage ($20/mo)';
+        : activeTab === 'history'
+          ? 'History & Analytics'
+          : activeTab === 'profile'
+            ? 'Creator Channel'
+            : 'Plan & Usage ($20/mo)';
 
   const activeProfileUid =
     selectedProfileUid ?? (user?.emailVerified ? user.uid : null);
 
   return (
-    <div className="flex min-h-screen flex-col lg:flex-row bg-slate-50 text-slate-900">
-      <Sidebar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        subscription={subscription}
-        user={user?.emailVerified ? user : null}
-        onSignOut={() => void handleSignOut()}
-        onRequireAuth={() => setExplorePublic(false)}
-        onOpenMyChannel={handleOpenMyChannel}
-      />
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+      {previewBanner}
+      <div className="flex min-w-0 flex-1 flex-col lg:flex-row">
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          subscription={subscription}
+          user={user?.emailVerified ? user : null}
+          onSignOut={() => void handleSignOut()}
+          onRequireAuth={() => openAuth('signin')}
+          onOpenMyChannel={handleOpenMyChannel}
+        />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Workspace Header Bar */}
         <header className="hidden lg:flex h-16 items-center justify-between gap-8 border-b border-slate-200 bg-white px-8">
           <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
@@ -518,7 +555,7 @@ export default function App() {
           </button>
         </header>
 
-        <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main className="mx-auto w-full max-w-[1200px] flex-1 px-3.5 pt-4 pb-24 sm:px-6 sm:pt-6 lg:px-8 lg:py-8">
           {activeTab === 'library' && (
             <LibraryView
               papers={papers}
@@ -554,11 +591,9 @@ export default function App() {
               onOpenProfile={handleOpenProfile}
               onGoToLibrary={() => setActiveTab('library')}
               onGoToBilling={() => setActiveTab('billing')}
-              onRequireAuth={() => setExplorePublic(false)}
+              onRequireAuth={() => openAuth('signin')}
             />
           )}
-
-          {activeTab === 'speaking' && <SpeakingLabView />}
 
           {activeTab === 'history' && (
             <HistoryAnalyticsView
@@ -568,7 +603,7 @@ export default function App() {
               onOpenPaper={(paperId) => handleOpenPaper(paperId)}
               onGoToStudio={() => setActiveTab('studio')}
               onGoToLibrary={() => setActiveTab('library')}
-              onRequireAuth={() => setExplorePublic(false)}
+              onRequireAuth={() => openAuth('signin')}
             />
           )}
 
@@ -593,10 +628,11 @@ export default function App() {
               confirmingPayment={confirmingPayment}
               paymentNotice={paymentNotice}
               onPaymentNotice={setPaymentNotice}
-              onRequireAuth={() => setExplorePublic(false)}
+              onRequireAuth={() => openAuth('signin')}
             />
           )}
         </main>
+        </div>
       </div>
     </div>
   );
