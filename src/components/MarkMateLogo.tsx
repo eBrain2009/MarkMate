@@ -21,7 +21,15 @@ export function MarkMateMark({
       aria-hidden="true"
       className={`shrink-0 ${className}`.trim()}
     >
-      <rect x="1" y="1" width="30" height="30" rx="8" fill="#0F172A" />
+      <rect
+        x="1"
+        y="1"
+        width="30"
+        height="30"
+        rx="8"
+        fill="#0F172A"
+        className="markmate-mark-rect"
+      />
       <path
         d="M8.8 10.2V7.2C8.8 6.8 9.25 6.58 9.58 6.82L16 11.75L22.42 6.82C22.75 6.58 23.2 6.8 23.2 7.2V10.2L16 15.6L8.8 10.2Z"
         fill="#3B82F6"

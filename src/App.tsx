@@ -14,6 +14,7 @@ import {
   type DodoStatus,
   type PaymentNotice,
 } from './components/SubscriptionView';
+import { ThemeToggle } from './components/ThemeToggle';
 import { auth } from './firebase';
 import {
   activateProPlanInFirestore,
@@ -33,6 +34,13 @@ import type {
 import { parseApiJsonResponse } from './utils/apiResponse';
 import { parseDodoReturnParams } from './utils/dodoValidation';
 import { FREE_PREVIEW_LIMIT } from './utils/quota';
+import {
+  applyThemeToDocument,
+  getInitialBrowserTheme,
+  getNextTheme,
+  persistTheme,
+  type ThemeMode,
+} from './utils/theme';
 
 function createDefaultGuestSubscription(): SubscriptionState {
   const now = new Date();
@@ -73,6 +81,16 @@ export default function App() {
   const [unauthView, setUnauthView] = useState<'landing' | 'auth'>('landing');
   const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>('signin');
   const [verificationTick, setVerificationTick] = useState(0);
+  const [theme, setTheme] = useState<ThemeMode>(getInitialBrowserTheme);
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    persistTheme(theme);
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => getNextTheme(prev));
+  }, []);
 
   const [firestorePapers, setFirestorePapers] = useState<PastPaper[]>([]);
   const [localOverlayMap, setLocalOverlayMap] = useState<
@@ -490,6 +508,8 @@ export default function App() {
             onSignIn={() => openAuth('signin')}
             onStartFree={() => openAuth('signup')}
             onBrowseLibrary={() => setExplorePublic(true)}
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
           />
         </>
       );
@@ -504,6 +524,8 @@ export default function App() {
           onBackToHome={() => setUnauthView('landing')}
           onExplorePublic={() => setExplorePublic(true)}
           onVerificationRefreshed={handleVerificationRefreshed}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
         />
       </>
     );
@@ -535,6 +557,8 @@ export default function App() {
           onSignOut={() => void handleSignOut()}
           onRequireAuth={() => openAuth('signin')}
           onOpenMyChannel={handleOpenMyChannel}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
@@ -546,13 +570,16 @@ export default function App() {
             <span className="truncate">{breadcrumbLabel}</span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleOpenUploadPicker}
-            className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            Open / Upload PDF
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ThemeToggle theme={theme} onToggle={handleToggleTheme} variant="icon" />
+            <button
+              type="button"
+              onClick={handleOpenUploadPicker}
+              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              Open / Upload PDF
+            </button>
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-[1200px] flex-1 px-3.5 pt-4 pb-24 sm:px-6 sm:pt-6 lg:px-8 lg:py-8">

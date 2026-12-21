@@ -1,0 +1,64 @@
+import { Moon, Sun } from 'lucide-react';
+import type { ThemeMode } from '../utils/theme';
+
+interface ThemeToggleProps {
+  theme: ThemeMode;
+  onToggle: () => void;
+  variant?: 'icon' | 'row';
+  className?: string;
+}
+
+export function ThemeToggle({
+  theme,
+  onToggle,
+  variant = 'icon',
+  className = '',
+}: ThemeToggleProps) {
+  const isDark = theme === 'dark';
+  const label = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+
+  if (variant === 'row') {
+    return (
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label={label}
+        aria-pressed={isDark}
+        className={`flex w-full items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-800 ${className}`.trim()}
+      >
+        <span className="inline-flex items-center gap-2">
+          {isDark ? (
+            <Sun className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+          ) : (
+            <Moon className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
+          )}
+          <span>Dark mode</span>
+        </span>
+        <span
+          className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${
+            isDark ? 'text-blue-400' : 'text-slate-500'
+          }`}
+        >
+          {isDark ? 'On' : 'Off'}
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={label}
+      aria-pressed={isDark}
+      title={label}
+      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-800 ${className}`.trim()}
+    >
+      {isDark ? (
+        <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
+      ) : (
+        <Moon className="h-4 w-4" aria-hidden="true" />
+      )}
+    </button>
+  );
+}

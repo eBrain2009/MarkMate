@@ -9,8 +9,10 @@ import {
   UserRound,
 } from 'lucide-react';
 import type { SubscriptionState } from '../types';
+import type { ThemeMode } from '../utils/theme';
 import { getRemainingChecks, getUsagePercent } from '../utils/quota';
 import { MarkMateLogo } from './MarkMateLogo';
+import { ThemeToggle } from './ThemeToggle';
 
 export type WorkspaceTab =
   | 'library'
@@ -27,6 +29,8 @@ interface SidebarProps {
   onSignOut: () => void;
   onRequireAuth: () => void;
   onOpenMyChannel: () => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 const NAV_ITEMS: ReadonlyArray<{
@@ -49,6 +53,8 @@ export function Sidebar({
   onSignOut,
   onRequireAuth,
   onOpenMyChannel,
+  theme,
+  onToggleTheme,
 }: SidebarProps) {
   const remaining = getRemainingChecks(subscription);
   const usagePct = getUsagePercent(subscription);
@@ -109,6 +115,7 @@ export function Sidebar({
 
         {/* Bottom Monthly Subscription Quota Meter & Account */}
         <div className="border-t border-slate-200 p-5 space-y-4">
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} variant="row" />
           <div>
             <div className="flex items-baseline justify-between text-xs">
               <span className="font-semibold text-slate-900">
@@ -222,7 +229,7 @@ export function Sidebar({
           <MarkMateLogo size={22} wordmarkClassName="text-base" />
         </button>
 
-        <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0">
+        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0">
           <button
             type="button"
             onClick={() => onSelectTab('billing')}
@@ -231,9 +238,12 @@ export function Sidebar({
           >
             {subscription.checksUsed}/{subscription.checksLimit} checks
           </button>
-          <span aria-hidden="true" className="text-slate-300">
-            ·
-          </span>
+          <ThemeToggle
+            theme={theme}
+            onToggle={onToggleTheme}
+            variant="icon"
+            className="h-8 w-8"
+          />
           {user ? (
             <button
               type="button"

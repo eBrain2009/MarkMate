@@ -1,16 +1,19 @@
 import { ArrowRight, Check, FileDown } from 'lucide-react';
-import { useState } from 'react';
+import type { ThemeMode } from '../utils/theme';
 import {
   FREE_PREVIEW_LIMIT,
   PRO_PLAN_MONTHLY_LIMIT,
   PRO_PLAN_PRICE_USD,
 } from '../utils/quota';
 import { MarkMateLogo } from './MarkMateLogo';
+import { ThemeToggle } from './ThemeToggle';
 
 interface LandingPageProps {
   onSignIn: () => void;
   onStartFree: () => void;
   onBrowseLibrary: () => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 const EXAM_BOARDS: Array<{ name: string; levels: string }> = [
@@ -44,10 +47,10 @@ const PIPELINE_STEPS: Array<{
   },
   {
     num: '03',
-    title: 'Run Full or Preview check',
+    title: 'Run an examiner check',
     detail:
-      'Full mode searches syllabus marking schemes live via OpenRouter. Preview mode calls your own NVIDIA NIM backend from .env.',
-    artifact: 'Server-side API routing',
+      'MarkMate reviews every question and working line against syllabus criteria, catching method errors, sign slips, and missing steps.',
+    artifact: 'Structured marking criteria',
   },
   {
     num: '04',
@@ -58,86 +61,12 @@ const PIPELINE_STEPS: Array<{
   },
 ];
 
-/** Interactive Preview | Full mode comparison matching Paper Studio */
-function CheckModeShowcase() {
-  const [selected, setSelected] = useState<'preview' | 'full'>('full');
-  const isPreview = selected === 'preview';
-
-  return (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Check Mode
-          </span>
-          <div
-            role="tablist"
-            aria-label="Preview examiner check modes"
-            className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-[11px] font-semibold"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isPreview}
-              onClick={() => setSelected('preview')}
-              className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                isPreview
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Preview
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!isPreview}
-              onClick={() => setSelected('full')}
-              className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                !isPreview
-                  ? 'bg-blue-800 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Full
-            </button>
-          </div>
-        </div>
-        <p className="text-xs leading-relaxed text-slate-700">
-          {isPreview
-            ? 'Routes checks through your backend NVIDIA NIM settings (NVIDIA_NIM_API_KEY, model, and vision model in .env) for fast passes.'
-            : 'Routes checks through OpenRouter with live web mark-scheme search and source citations attached to your paper report.'}
-        </p>
-      </div>
-
-      <div className="divide-y divide-slate-200 border-y border-slate-200 text-sm">
-        <div className="grid grid-cols-[88px_1fr] gap-3 py-3">
-          <span className="text-slate-500">Backend</span>
-          <span className="font-mono text-xs font-medium text-slate-900 self-center">
-            {isPreview ? 'NVIDIA NIM (.env)' : 'OpenRouter + web search'}
-          </span>
-        </div>
-        <div className="grid grid-cols-[88px_1fr] gap-3 py-3">
-          <span className="text-slate-500">Key safety</span>
-          <span className="text-slate-700">
-            Strictly server-side — never sent to browser clients
-          </span>
-        </div>
-        <div className="grid grid-cols-[88px_1fr] gap-3 py-3">
-          <span className="text-slate-500">Outputs</span>
-          <span className="text-slate-700">
-            OCR marks, margin notes, graphs, and criteria scores
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function LandingPage({
   onSignIn,
   onStartFree,
   onBrowseLibrary,
+  theme,
+  onToggleTheme,
 }: LandingPageProps) {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -181,13 +110,16 @@ export function LandingPage({
             </a>
           </nav>
 
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-          >
-            Sign in
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} variant="icon" />
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              Sign in
+            </button>
+          </div>
         </div>
       </header>
 
@@ -196,7 +128,7 @@ export function LandingPage({
         <section className="relative overflow-hidden border-b border-slate-200/85 bg-white">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-45"
+            className="landing-hero-dots pointer-events-none absolute inset-0 opacity-45"
             style={{
               backgroundImage:
                 'radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px)',
@@ -286,62 +218,41 @@ export function LandingPage({
             </p>
           </div>
 
-          <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
-            {/* Core Capabilities List (01–03) */}
-            <div className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white lg:col-span-7 flex flex-col justify-between">
-              <article className="p-6 sm:p-8 flex-1 flex flex-col justify-center">
-                <p className="font-mono text-xs font-medium text-blue-800 tabular-nums">
-                  01. Precision Grounding
-                </p>
-                <h3 className="mt-2 font-display text-xl font-bold tracking-tight text-slate-900">
-                  OCR word-box grounding keeps marks in the right place
-                </h3>
-                <p className="mt-2 max-w-xl text-sm sm:text-[15px] leading-relaxed text-slate-600">
-                  Before grading, each page is scanned into normalized word and line boxes. Ticks, crosses, circles, and underlines snap onto your real text instead of drifting across the page.
-                </p>
-              </article>
+          <div className="mt-10 grid grid-cols-1 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white md:grid-cols-3 md:divide-y-0 md:divide-x">
+            <article className="flex flex-col p-6 sm:p-8">
+              <p className="font-mono text-xs font-medium text-blue-800 tabular-nums">
+                01. Precision Grounding
+              </p>
+              <h3 className="mt-2 font-display text-xl font-bold tracking-tight text-slate-900">
+                OCR word-box grounding keeps marks in the right place
+              </h3>
+              <p className="mt-2.5 text-sm sm:text-[15px] leading-relaxed text-slate-600">
+                Before grading, each page is scanned into normalized word and line boxes. Ticks, crosses, circles, and underlines snap onto your real text instead of drifting across the page.
+              </p>
+            </article>
 
-              <article className="p-6 sm:p-8 flex-1 flex flex-col justify-center">
-                <p className="font-mono text-xs font-medium text-blue-800 tabular-nums">
-                  02. Visual Corrections
-                </p>
-                <h3 className="mt-2 font-display text-xl font-bold tracking-tight text-slate-900">
-                  Corrected graphs drawn directly on the page
-                </h3>
-                <p className="mt-2 max-w-xl text-sm sm:text-[15px] leading-relaxed text-slate-600">
-                  When a sketch misses roots, turning points, or asymptotes, MarkMate plots the corrected curve in open space using a safe math expression parser (no dynamic code execution).
-                </p>
-              </article>
+            <article className="flex flex-col p-6 sm:p-8">
+              <p className="font-mono text-xs font-medium text-blue-800 tabular-nums">
+                02. Visual Corrections
+              </p>
+              <h3 className="mt-2 font-display text-xl font-bold tracking-tight text-slate-900">
+                Corrected graphs drawn directly on the page
+              </h3>
+              <p className="mt-2.5 text-sm sm:text-[15px] leading-relaxed text-slate-600">
+                When a sketch misses roots, turning points, or asymptotes, MarkMate plots the corrected curve in open space using a safe math expression parser.
+              </p>
+            </article>
 
-              <article className="p-6 sm:p-8 flex-1 flex flex-col justify-center">
-                <p className="font-mono text-xs font-medium text-blue-800 tabular-nums">
-                  03. Solving &amp; Export
-                </p>
-                <h3 className="mt-2 font-display text-xl font-bold tracking-tight text-slate-900">
-                  Solve on the PDF, then export a marked report
-                </h3>
-                <p className="mt-2 max-w-xl text-sm sm:text-[15px] leading-relaxed text-slate-600">
-                  Write directly over exam sheets with pen, highlighter, shapes, and text inside Paper Studio. After checking, export a downloadable PDF with annotated pages, score breakdowns, and examiner notes.
-                </p>
-              </article>
-            </div>
-
-            {/* 04 Dual Check Modes (Interactive Showcase kept intact) */}
-            <article className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 lg:col-span-5">
-              <div>
-                <p className="font-mono text-xs font-medium text-blue-800 tabular-nums">
-                  04. Dual Check Modes
-                </p>
-                <h3 className="mt-2 font-display text-xl font-bold tracking-tight text-slate-900">
-                  Preview or Full checks per paper
-                </h3>
-                <p className="mt-2 text-sm sm:text-[15px] leading-relaxed text-slate-600">
-                  Toggle modes right inside Paper Studio before running any single-page or full-PDF check.
-                </p>
-              </div>
-              <div className="mt-6">
-                <CheckModeShowcase />
-              </div>
+            <article className="flex flex-col p-6 sm:p-8">
+              <p className="font-mono text-xs font-medium text-blue-800 tabular-nums">
+                03. Solving &amp; Export
+              </p>
+              <h3 className="mt-2 font-display text-xl font-bold tracking-tight text-slate-900">
+                Solve on the PDF, then export a marked report
+              </h3>
+              <p className="mt-2.5 text-sm sm:text-[15px] leading-relaxed text-slate-600">
+                Write directly over exam sheets with pen, highlighter, shapes, and text inside Paper Studio. After checking, export a downloadable PDF with annotated pages, score breakdowns, and examiner notes.
+              </p>
             </article>
           </div>
         </section>
@@ -576,7 +487,7 @@ export function LandingPage({
               <button
                 type="button"
                 onClick={onStartFree}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-white px-6 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+                className="landing-cta-primary inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-white px-6 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
               >
                 <span>Create free account</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />

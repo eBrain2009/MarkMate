@@ -11,6 +11,8 @@ import { Eye, EyeOff, Loader2, MailCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { auth, googleProvider } from '../firebase';
 import { MarkMateLogo } from './MarkMateLogo';
+import { ThemeToggle } from './ThemeToggle';
+import type { ThemeMode } from '../utils/theme';
 
 interface AuthPageProps {
   currentUser: User | null;
@@ -18,6 +20,8 @@ interface AuthPageProps {
   onBackToHome?: () => void;
   onExplorePublic: () => void;
   onVerificationRefreshed: () => Promise<void>;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 type AuthMode = 'signin' | 'signup';
@@ -51,6 +55,8 @@ export function AuthPage({
   onBackToHome,
   onExplorePublic,
   onVerificationRefreshed,
+  theme,
+  onToggleTheme,
 }: AuthPageProps) {
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [fullName, setFullName] = useState('');
@@ -152,7 +158,7 @@ export function AuthPage({
           ) : (
             <MarkMateLogo size={28} wordmarkClassName="text-lg" />
           )}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             {onBackToHome && (
               <button
                 type="button"
@@ -169,6 +175,12 @@ export function AuthPage({
             >
               Browse Public Library
             </button>
+            <ThemeToggle
+              theme={theme}
+              onToggle={onToggleTheme}
+              variant="icon"
+              className="h-8 w-8"
+            />
           </div>
         </header>
 

@@ -32,6 +32,7 @@ import {
   searchPaperMarkScheme,
 } from './src/server/openrouterService.ts';
 import { loadStore, saveStore } from './src/server/store.ts';
+import { isSerperConfigured } from './src/utils/freeWebSearch.ts';
 import { sanitizeOcrLayout } from './src/utils/ocrGrounding.ts';
 import {
   classifySafeApiError,
@@ -100,11 +101,14 @@ async function startServer() {
   app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/health', (_req, res) => {
+    const serperReady = isSerperConfigured();
     res.json({
       ok: true,
       aiProvider: 'openrouter',
       aiModel: normalizeOpenRouterModel(process.env.OPENROUTER_MODEL),
       nvidiaNimConfigured: isNvidiaNimConfigured(),
+      webSearchConfigured: serperReady,
+      webSearchProvider: serperReady ? 'serper' : 'fallback',
     });
   });
 

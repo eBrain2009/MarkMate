@@ -1,11 +1,13 @@
 import type { MarkingSchemeSource, PastPaper } from '../types.ts';
-import { sanitizeHttpUrl } from './openrouter.ts';
+import { sanitizeHttpUrl, sanitizeSecretValue } from './openrouter.ts';
+
+export const SERPER_API_URL = 'https://google.serper.dev/search';
 
 export interface FreeWebSearchHit {
   title: string;
   uri: string;
   snippet: string;
-  provider: 'bing' | 'wikipedia';
+  provider: 'serper' | 'bing' | 'wikipedia';
 }
 
 export interface FreeWebSearchResult {
@@ -229,6 +231,111 @@ export function parseWikipediaSearchResults(
   }
 }
 
+export function resolveSerperApiKey(explicitKey?: string): string {
+  const fromArg = sanitizeSecretValue(explicitKey);
+  if (fromArg && fromArg !== 'MY_SERPER_API_KEY') return fromArg;
+  if (typeof process !== 'undefined' && process.env) {
+    const fromEnv = sanitizeSecretValue(process.env.SERPER_API_KEY);
+    if (fromEnv && fromEnv !== 'MY_SERPER_API_KEY') return fromEnv;
+  }
+  return '';
+}
+
+export function isSerperConfigured(explicitKey?: string): boolean {
+  return resolveSerperApiKey(explicitKey).length > 0;
+}
+
+export function parseSerperSearchResults(
+  jsonText: string,
+  keywords: string[]
+): FreeWebSearchHit[] {
+  if (!jsonText) return [];
+  try {
+    const parsed = JSON.parse(jsonText) as {
+      organic?: Array<{
+        title?: unknown;
+        link?: unknown;
+        snippet?: unknown;
+      }>;
+    };
+    const items = Array.isArray(parsed?.organic) ? parsed.organic : [];
+    const hits: FreeWebSearchHit[] = [];
+    const seenUris = new Set<string>();
+
+    for (const item of items) {
+      const uri = sanitizeHttpUrl(String(item?.link ?? '').trim());
+      if (!uri || seenUris.has(uri) || isBlockedHost(uri)) continue;
+
+      const title = decodeHtmlEntities(String(item?.title ?? '')).slice(0, 140);
+      if (!title) continue;
+
+      const snippet = decodeHtmlEntities(String(item?.snippet ?? '')).slice(
+        0,
+        320
+      );
+      const hit: FreeWebSearchHit = {
+        title,
+        uri,
+        snippet,
+        provider: 'serper',
+      };
+      if (keywords.length === 0 || scoreSearchHitRelevance(hit, keywords) >= 2) {
+        seenUris.add(uri);
+        hits.push(hit);
+      }
+    }
+
+    return hits.sort(
+      (a, b) =>
+        scoreSearchHitRelevance(b, keywords) - scoreSearchHitRelevance(a, keywords)
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function searchSerperWeb(params: {
+  query: string;
+  keywords?: string[];
+  maxResults?: number;
+  apiKey?: string;
+  timeoutMs?: number;
+}): Promise<FreeWebSearchHit[]> {
+  const apiKey = resolveSerperApiKey(params.apiKey);
+  if (!apiKey) return [];
+
+  const query = params.query.trim().slice(0, 300);
+  if (!query) return [];
+
+  const num = Math.min(10, Math.max(1, params.maxResults ?? 5));
+  const keywords =
+    params.keywords && params.keywords.length > 0
+      ? params.keywords
+      : extractQueryKeywords(query);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 6000);
+  try {
+    const res = await fetch(SERPER_API_URL, {
+      method: 'POST',
+      headers: {
+        'X-API-KEY': apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ q: query, num }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const text = await res.text();
+    return parseSerperSearchResults(text, keywords).slice(0, num);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function buildExamSearchQueries(
   paper: Pick<PastPaper, 'board' | 'subject' | 'paperCode' | 'session' | 'level'>
 ): { webQuery: string; wikiQuery: string; keywords: string[] } {
@@ -267,12 +374,40 @@ export async function searchFreeWeb(params: {
   wikiQuery?: string;
   keywords?: string[];
   maxResults?: number;
+  serperApiKey?: string;
 }): Promise<FreeWebSearchResult> {
   const keywords =
     params.keywords && params.keywords.length > 0
       ? params.keywords
       : extractQueryKeywords(params.query);
   const maxResults = Math.min(8, Math.max(1, params.maxResults ?? 5));
+
+  const formatResult = (hits: FreeWebSearchHit[]): FreeWebSearchResult => ({
+    hits,
+    sources: hits.map((hit) => ({ title: hit.title, uri: hit.uri })),
+    contextText:
+      hits.length > 0
+        ? hits
+            .map(
+              (h, idx) =>
+                `[${idx + 1}] ${h.title} (${h.uri})${h.snippet ? `\n    ${h.snippet}` : ''}`
+            )
+            .join('\n')
+        : '',
+  });
+
+  // Prefer real Google Search via Serper.dev when SERPER_API_KEY is configured
+  if (isSerperConfigured(params.serperApiKey)) {
+    const serperHits = await searchSerperWeb({
+      query: params.query,
+      keywords,
+      maxResults,
+      apiKey: params.serperApiKey,
+    });
+    if (serperHits.length > 0) {
+      return formatResult(serperHits);
+    }
+  }
 
   const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(params.query)}`;
   const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
@@ -304,20 +439,5 @@ export async function searchFreeWeb(params: {
     if (combined.length >= maxResults) break;
   }
 
-  const sources: MarkingSchemeSource[] = combined.map((hit) => ({
-    title: hit.title,
-    uri: hit.uri,
-  }));
-
-  const contextText =
-    combined.length > 0
-      ? combined
-          .map(
-            (h, idx) =>
-              `[${idx + 1}] ${h.title} (${h.uri})${h.snippet ? `\n    ${h.snippet}` : ''}`
-          )
-          .join('\n')
-      : '';
-
-  return { hits: combined, sources, contextText };
+  return formatResult(combined);
 }

@@ -8,6 +8,7 @@ import type {
 } from '../types.ts';
 import {
   buildExamSearchQueries,
+  isSerperConfigured,
   searchFreeWeb,
 } from '../utils/freeWebSearch.ts';
 import {
@@ -53,6 +54,7 @@ export interface BatchPageAnnotationResult {
 export interface OpenRouterRuntimeEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
+  SERPER_API_KEY?: string;
   APP_URL?: string;
 }
 
@@ -377,6 +379,46 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
   env?: OpenRouterRuntimeEnv;
 }): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
   const validImages = params.preferTextOnly ? [] : params.imageDataUrls ?? [];
+
+  // When Serper.dev API key is configured, fetch real Google search results directly
+  // before calling OpenRouter (faster, more accurate exam-board hits, no web-plugin fee).
+  if (isSerperConfigured(params.env?.SERPER_API_KEY)) {
+    try {
+      const serperRes = await searchFreeWeb({
+        ...params.freeWebSearchQuery,
+        serperApiKey: params.env?.SERPER_API_KEY,
+      });
+      if (serperRes.contextText) {
+        const serperPrompt = params.buildPrompt(serperRes.contextText);
+        const serperContent =
+          validImages.length > 0
+            ? buildMultimodalUserContent({
+                text: serperPrompt,
+                imageDataUrls: validImages,
+              })
+            : serperPrompt;
+        const res = await callOpenRouterWithOptionalImages({
+          content: serperContent,
+          textOnlyFallbackPrompt: serperPrompt,
+          useWebPlugin: false,
+          reasoningEffort: params.reasoningEffort,
+          aiModelPreference: params.aiModelPreference,
+          requiresVision: validImages.length > 0,
+          env: params.env,
+        });
+        return {
+          text: res.text,
+          sources: res.sources.length > 0 ? res.sources : serperRes.sources,
+        };
+      }
+    } catch (err) {
+      if (err instanceof OpenRouterApiError && err.status === 401) {
+        throw err;
+      }
+      // Fall through cleanly if Serper search fails
+    }
+  }
+
   const primaryPrompt = params.buildPrompt('');
   const primaryContent =
     validImages.length > 0
@@ -406,7 +448,10 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
     let freeSources: MarkingSchemeSource[] = [];
     let webContext = '';
     try {
-      const webRes = await searchFreeWeb(params.freeWebSearchQuery);
+      const webRes = await searchFreeWeb({
+        ...params.freeWebSearchQuery,
+        serperApiKey: params.env?.SERPER_API_KEY,
+      });
       freeSources = webRes.sources;
       webContext = webRes.contextText;
     } catch {
