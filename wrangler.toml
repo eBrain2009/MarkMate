@@ -7,3 +7,18 @@ directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
+
+# Non-secret configuration synced for Cloudflare Worker deployments.
+# Set private credentials as encrypted Worker secrets instead of plaintext vars:
+#   npx wrangler secret put DODO_PAYMENTS_API_KEY
+#   npx wrangler secret put DODO_PAYMENTS_WEBHOOK_KEY
+#   npx wrangler secret put NVIDIA_NIM_API_KEY
+#   npx wrangler secret put OPENROUTER_API_KEY
+#   npx wrangler secret put TAVILY_API_KEY
+[vars]
+DODO_PAYMENTS_ENV = "test_mode"
+DODO_PRO_PRODUCT_ID = "pdt_0NufY0OdjjMwI2bI33cpr"
+NVIDIA_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
+NVIDIA_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+NVIDIA_NIM_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
