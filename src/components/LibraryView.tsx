@@ -12,6 +12,7 @@ import { EXAM_BOARDS, filterPastPapers } from '../utils/papers';
 
 interface LibraryViewProps {
   papers: PastPaper[];
+  loading?: boolean;
   currentUserId: string | null;
   onOpenPaper: (paperId: string, focusComments?: boolean) => void;
   onOpenProfile: (ownerId: string) => void;
@@ -22,6 +23,7 @@ interface LibraryViewProps {
 
 export function LibraryView({
   papers,
+  loading = false,
   currentUserId,
   onOpenPaper,
   onOpenProfile,
@@ -144,7 +146,33 @@ export function LibraryView({
       </div>
 
       {/* Results Grid */}
-      {papers.length === 0 ? (
+      {loading && papers.length === 0 ? (
+        <div
+          aria-busy="true"
+          aria-label="Loading shared past papers"
+          className="grid grid-cols-1 gap-5 md:grid-cols-2"
+        >
+          {[0, 1].map((idx) => (
+            <div
+              key={idx}
+              className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 animate-pulse"
+            >
+              <div className="flex items-start gap-3.5 sm:gap-4">
+                <div className="h-24 w-[68px] sm:h-28 sm:w-20 shrink-0 rounded-lg bg-slate-200" />
+                <div className="min-w-0 flex-1 space-y-2.5 pt-1">
+                  <div className="h-3 w-36 rounded bg-slate-200" />
+                  <div className="h-4 w-3/4 rounded bg-slate-200" />
+                  <div className="h-3 w-48 rounded bg-slate-100" />
+                </div>
+              </div>
+              <div className="mt-4 h-8 border-t border-slate-100 pt-3.5 flex items-center justify-between">
+                <div className="h-3 w-28 rounded bg-slate-100" />
+                <div className="h-7 w-28 rounded-lg bg-slate-200" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : papers.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center">
           <p className="font-display text-base font-semibold text-slate-900">
             No shared past papers yet

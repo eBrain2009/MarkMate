@@ -60,6 +60,7 @@ interface PaperWorkspaceViewProps {
   user: User | null;
   currentProfile: PublicProfile | null;
   papers: PastPaper[];
+  loadingPapers?: boolean;
   selectedPaper: PastPaper | null;
   initialMode: WorkspacePaperMode;
   defaultShowPicker?: boolean;
@@ -82,6 +83,7 @@ export function PaperWorkspaceView({
   user,
   currentProfile,
   papers,
+  loadingPapers = false,
   selectedPaper,
   initialMode,
   defaultShowPicker = false,
@@ -722,8 +724,12 @@ export function PaperWorkspaceView({
 
               {papers.length === 0 ? (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 space-y-2">
-                  <p>No library papers loaded yet.</p>
-                  {!user && (
+                  <p>
+                    {loadingPapers
+                      ? 'Loading library papers...'
+                      : 'No library papers loaded yet.'}
+                  </p>
+                  {!loadingPapers && !user && (
                     <button
                       type="button"
                       onClick={onRequireAuth}

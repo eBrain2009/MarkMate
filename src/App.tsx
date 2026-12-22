@@ -93,6 +93,7 @@ export default function App() {
   }, []);
 
   const [firestorePapers, setFirestorePapers] = useState<PastPaper[]>([]);
+  const [papersLoading, setPapersLoading] = useState(true);
   const [localOverlayMap, setLocalOverlayMap] = useState<
     Record<string, PastPaper>
   >({});
@@ -188,10 +189,13 @@ export default function App() {
   useEffect(() => {
     if (!authReady || !inWorkspace) return;
     const uid = user?.emailVerified ? user.uid : null;
+    setPapersLoading((prev) => prev || firestorePapers.length === 0);
     const unsub = subscribeFirestorePapers(uid, (docs) => {
       setFirestorePapers(docs);
+      setPapersLoading(false);
     });
     return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, inWorkspace, user]);
 
   // Handle Dodo Payments checkout redirect confirmation (?dodo_status=success|cancelled|failed&...)
@@ -453,6 +457,7 @@ export default function App() {
     setLocalOverlayMap({});
     setEngagementMap({});
     setFirestorePapers([]);
+    setPapersLoading(true);
     setSelectedProfileUid(null);
     setActiveTab('library');
   }
@@ -516,7 +521,7 @@ export default function App() {
     }
 
     return (
-      <>
+      <div className="flex min-h-dvh lg:h-dvh flex-col lg:overflow-hidden">
         {previewBanner}
         <AuthPage
           currentUser={user}
@@ -527,7 +532,7 @@ export default function App() {
           theme={theme}
           onToggleTheme={handleToggleTheme}
         />
-      </>
+      </div>
     );
   }
 
@@ -586,6 +591,7 @@ export default function App() {
           {activeTab === 'library' && (
             <LibraryView
               papers={papers}
+              loading={papersLoading}
               currentUserId={user?.emailVerified ? user.uid : null}
               onOpenPaper={handleOpenPaper}
               onOpenProfile={handleOpenProfile}
@@ -600,6 +606,7 @@ export default function App() {
               user={user?.emailVerified ? user : null}
               currentProfile={currentProfile}
               papers={papers}
+              loadingPapers={papersLoading}
               selectedPaper={selectedPaper}
               initialMode="check"
               defaultShowPicker={studioStartInPicker}

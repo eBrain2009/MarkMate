@@ -1229,7 +1229,7 @@ export function StudioView({
                         <img
                           src={p.annotatedImageUrl || p.originalImageUrl}
                           alt={`Thumbnail page ${p.pageNumber}`}
-                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-cover object-top"
                         />

@@ -10,6 +10,7 @@ import {
 import { Eye, EyeOff, Loader2, MailCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { auth, googleProvider } from '../firebase';
+import authEditorialDeskImg from '../assets/images/auth_editorial_desk_1796232702795.jpg';
 import { MarkMateLogo } from './MarkMateLogo';
 import { ThemeToggle } from './ThemeToggle';
 import type { ThemeMode } from '../utils/theme';
@@ -142,7 +143,7 @@ export function AuthPage({
   }
 
   return (
-    <div className="min-h-dvh lg:h-dvh lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 bg-white text-slate-900">
+    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 bg-white text-slate-900">
       {/* Left Minimal Form Column */}
       <div className="lg:col-span-6 flex flex-col justify-between px-5 py-4 sm:px-10 lg:px-14 lg:py-5">
         <header className="flex items-center justify-between gap-4">
@@ -470,15 +471,15 @@ export function AuthPage({
       {/* Right Minimal Editorial Side Picture */}
       <aside
         aria-label="Editorial study desk preview"
-        className="hidden lg:block lg:col-span-6 relative lg:h-dvh overflow-hidden bg-slate-200"
+        className="hidden lg:block lg:col-span-6 relative h-full min-h-0 overflow-hidden bg-slate-200"
       >
         {!imgFailed ? (
           <img
-            src="/src/assets/images/auth_editorial_desk_1796232702795.jpg"
+            src={authEditorialDeskImg}
             alt="Minimalist stacked examination booklets and matte black fountain pen on a calm slate desk"
-            referrerPolicy="no-referrer"
+            decoding="async"
             onError={() => setImgFailed(true)}
-            className="absolute inset-0 h-full w-full object-cover"
+            className="absolute inset-0 block h-full w-full object-cover object-center"
           />
         ) : (
           <div className="absolute inset-0 h-full w-full bg-gradient-to-br from-slate-200 via-slate-100 to-slate-300" />
