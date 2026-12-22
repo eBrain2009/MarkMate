@@ -1,13 +1,13 @@
 import type { MarkingSchemeSource, PastPaper } from '../types.ts';
 import { sanitizeHttpUrl, sanitizeSecretValue } from './openrouter.ts';
 
-export const SERPER_API_URL = 'https://google.serper.dev/search';
+export const TAVILY_API_URL = 'https://api.tavily.com/search';
 
 export interface FreeWebSearchHit {
   title: string;
   uri: string;
   snippet: string;
-  provider: 'serper' | 'bing' | 'wikipedia';
+  provider: 'tavily' | 'bing' | 'wikipedia';
 }
 
 export interface FreeWebSearchResult {
@@ -231,45 +231,46 @@ export function parseWikipediaSearchResults(
   }
 }
 
-export function resolveSerperApiKey(explicitKey?: string): string {
+export function resolveTavilyApiKey(explicitKey?: string): string {
   const fromArg = sanitizeSecretValue(explicitKey);
-  if (fromArg && fromArg !== 'MY_SERPER_API_KEY') return fromArg;
+  if (fromArg && fromArg !== 'MY_TAVILY_API_KEY') return fromArg;
   if (typeof process !== 'undefined' && process.env) {
-    const fromEnv = sanitizeSecretValue(process.env.SERPER_API_KEY);
-    if (fromEnv && fromEnv !== 'MY_SERPER_API_KEY') return fromEnv;
+    const fromEnv = sanitizeSecretValue(process.env.TAVILY_API_KEY);
+    if (fromEnv && fromEnv !== 'MY_TAVILY_API_KEY') return fromEnv;
   }
   return '';
 }
 
-export function isSerperConfigured(explicitKey?: string): boolean {
-  return resolveSerperApiKey(explicitKey).length > 0;
+export function isTavilyConfigured(explicitKey?: string): boolean {
+  return resolveTavilyApiKey(explicitKey).length > 0;
 }
 
-export function parseSerperSearchResults(
+export function parseTavilySearchResults(
   jsonText: string,
   keywords: string[]
 ): FreeWebSearchHit[] {
   if (!jsonText) return [];
   try {
     const parsed = JSON.parse(jsonText) as {
-      organic?: Array<{
+      results?: Array<{
         title?: unknown;
-        link?: unknown;
-        snippet?: unknown;
+        url?: unknown;
+        content?: unknown;
+        score?: unknown;
       }>;
     };
-    const items = Array.isArray(parsed?.organic) ? parsed.organic : [];
+    const items = Array.isArray(parsed?.results) ? parsed.results : [];
     const hits: FreeWebSearchHit[] = [];
     const seenUris = new Set<string>();
 
     for (const item of items) {
-      const uri = sanitizeHttpUrl(String(item?.link ?? '').trim());
+      const uri = sanitizeHttpUrl(String(item?.url ?? '').trim());
       if (!uri || seenUris.has(uri) || isBlockedHost(uri)) continue;
 
       const title = decodeHtmlEntities(String(item?.title ?? '')).slice(0, 140);
       if (!title) continue;
 
-      const snippet = decodeHtmlEntities(String(item?.snippet ?? '')).slice(
+      const snippet = decodeHtmlEntities(String(item?.content ?? '')).slice(
         0,
         320
       );
@@ -277,7 +278,7 @@ export function parseSerperSearchResults(
         title,
         uri,
         snippet,
-        provider: 'serper',
+        provider: 'tavily',
       };
       if (keywords.length === 0 || scoreSearchHitRelevance(hit, keywords) >= 2) {
         seenUris.add(uri);
@@ -294,20 +295,20 @@ export function parseSerperSearchResults(
   }
 }
 
-export async function searchSerperWeb(params: {
+export async function searchTavilyWeb(params: {
   query: string;
   keywords?: string[];
   maxResults?: number;
   apiKey?: string;
   timeoutMs?: number;
 }): Promise<FreeWebSearchHit[]> {
-  const apiKey = resolveSerperApiKey(params.apiKey);
+  const apiKey = resolveTavilyApiKey(params.apiKey);
   if (!apiKey) return [];
 
   const query = params.query.trim().slice(0, 300);
   if (!query) return [];
 
-  const num = Math.min(10, Math.max(1, params.maxResults ?? 5));
+  const maxResults = Math.min(10, Math.max(1, params.maxResults ?? 5));
   const keywords =
     params.keywords && params.keywords.length > 0
       ? params.keywords
@@ -316,19 +317,25 @@ export async function searchSerperWeb(params: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 6000);
   try {
-    const res = await fetch(SERPER_API_URL, {
+    const res = await fetch(TAVILY_API_URL, {
       method: 'POST',
       headers: {
-        'X-API-KEY': apiKey,
+        Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ q: query, num }),
+      body: JSON.stringify({
+        query,
+        search_depth: 'basic',
+        max_results: maxResults,
+        include_answer: false,
+        include_images: false,
+      }),
       signal: controller.signal,
     });
     if (!res.ok) return [];
     const text = await res.text();
-    return parseSerperSearchResults(text, keywords).slice(0, num);
+    return parseTavilySearchResults(text, keywords).slice(0, maxResults);
   } catch {
     return [];
   } finally {
@@ -374,7 +381,7 @@ export async function searchFreeWeb(params: {
   wikiQuery?: string;
   keywords?: string[];
   maxResults?: number;
-  serperApiKey?: string;
+  tavilyApiKey?: string;
 }): Promise<FreeWebSearchResult> {
   const keywords =
     params.keywords && params.keywords.length > 0
@@ -396,16 +403,16 @@ export async function searchFreeWeb(params: {
         : '',
   });
 
-  // Prefer real Google Search via Serper.dev when SERPER_API_KEY is configured
-  if (isSerperConfigured(params.serperApiKey)) {
-    const serperHits = await searchSerperWeb({
+  // Prefer Tavily Search API when TAVILY_API_KEY is configured
+  if (isTavilyConfigured(params.tavilyApiKey)) {
+    const tavilyHits = await searchTavilyWeb({
       query: params.query,
       keywords,
       maxResults,
-      apiKey: params.serperApiKey,
+      apiKey: params.tavilyApiKey,
     });
-    if (serperHits.length > 0) {
-      return formatResult(serperHits);
+    if (tavilyHits.length > 0) {
+      return formatResult(tavilyHits);
     }
   }
 

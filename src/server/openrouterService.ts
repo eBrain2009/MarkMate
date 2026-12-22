@@ -8,7 +8,7 @@ import type {
 } from '../types.ts';
 import {
   buildExamSearchQueries,
-  isSerperConfigured,
+  isTavilyConfigured,
   searchFreeWeb,
 } from '../utils/freeWebSearch.ts';
 import {
@@ -54,7 +54,7 @@ export interface BatchPageAnnotationResult {
 export interface OpenRouterRuntimeEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
-  SERPER_API_KEY?: string;
+  TAVILY_API_KEY?: string;
   APP_URL?: string;
 }
 
@@ -380,26 +380,26 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
 }): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
   const validImages = params.preferTextOnly ? [] : params.imageDataUrls ?? [];
 
-  // When Serper.dev API key is configured, fetch real Google search results directly
+  // When Tavily API key is configured, fetch clean web search snippets directly
   // before calling OpenRouter (faster, more accurate exam-board hits, no web-plugin fee).
-  if (isSerperConfigured(params.env?.SERPER_API_KEY)) {
+  if (isTavilyConfigured(params.env?.TAVILY_API_KEY)) {
     try {
-      const serperRes = await searchFreeWeb({
+      const tavilyRes = await searchFreeWeb({
         ...params.freeWebSearchQuery,
-        serperApiKey: params.env?.SERPER_API_KEY,
+        tavilyApiKey: params.env?.TAVILY_API_KEY,
       });
-      if (serperRes.contextText) {
-        const serperPrompt = params.buildPrompt(serperRes.contextText);
-        const serperContent =
+      if (tavilyRes.contextText) {
+        const tavilyPrompt = params.buildPrompt(tavilyRes.contextText);
+        const tavilyContent =
           validImages.length > 0
             ? buildMultimodalUserContent({
-                text: serperPrompt,
+                text: tavilyPrompt,
                 imageDataUrls: validImages,
               })
-            : serperPrompt;
+            : tavilyPrompt;
         const res = await callOpenRouterWithOptionalImages({
-          content: serperContent,
-          textOnlyFallbackPrompt: serperPrompt,
+          content: tavilyContent,
+          textOnlyFallbackPrompt: tavilyPrompt,
           useWebPlugin: false,
           reasoningEffort: params.reasoningEffort,
           aiModelPreference: params.aiModelPreference,
@@ -408,14 +408,14 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
         });
         return {
           text: res.text,
-          sources: res.sources.length > 0 ? res.sources : serperRes.sources,
+          sources: res.sources.length > 0 ? res.sources : tavilyRes.sources,
         };
       }
     } catch (err) {
       if (err instanceof OpenRouterApiError && err.status === 401) {
         throw err;
       }
-      // Fall through cleanly if Serper search fails
+      // Fall through cleanly if Tavily search fails
     }
   }
 
@@ -450,7 +450,7 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
     try {
       const webRes = await searchFreeWeb({
         ...params.freeWebSearchQuery,
-        serperApiKey: params.env?.SERPER_API_KEY,
+        tavilyApiKey: params.env?.TAVILY_API_KEY,
       });
       freeSources = webRes.sources;
       webContext = webRes.contextText;

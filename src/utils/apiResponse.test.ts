@@ -63,3 +63,20 @@ test('parseApiJsonResponse explains HTTP 413 and 504 HTML proxy responses clearl
     /HTTP 504/
   );
 });
+
+test('parseApiJsonResponse explains HTTP 405 static-host routing errors clearly', async () => {
+  const empty405 = new Response('', { status: 405 });
+  await assert.rejects(
+    () => parseApiJsonResponse(empty405, 'Failed to generate AI marking scheme'),
+    /HTTP 405.*functions\/api/i
+  );
+
+  const html405 = new Response('<!doctype html><html>405 Not Allowed</html>', {
+    status: 405,
+    headers: { 'Content-Type': 'text/html' },
+  });
+  await assert.rejects(
+    () => parseApiJsonResponse(html405, 'Failed to generate AI marking scheme'),
+    /HTTP 405.*Cloudflare Pages Functions/i
+  );
+});

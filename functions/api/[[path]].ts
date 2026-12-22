@@ -18,3 +18,7 @@ export const onRequest = async (
     firebaseConfig.apiKey
   );
 };
+
+export const onRequestGet = onRequest;
+export const onRequestPost = onRequest;
+export const onRequestOptions = onRequest;

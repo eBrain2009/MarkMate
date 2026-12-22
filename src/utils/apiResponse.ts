@@ -46,6 +46,12 @@ export async function parseApiJsonResponse<T>(
         'Examiner API route returned 404 HTML. Please refresh the app so the latest server routes are active.'
       );
     }
+    if (res.status === 405) {
+      throw new ApiGatewayHtmlError(
+        405,
+        'Backend API route rejected POST (HTTP 405). Your host is likely serving static files without the Node server (server.ts) or Cloudflare Pages Functions (functions/api/[[path]].ts) active.'
+      );
+    }
     throw new ApiGatewayHtmlError(
       res.status || 502,
       res.redirected
@@ -56,6 +62,11 @@ export async function parseApiJsonResponse<T>(
 
   if (!trimmed) {
     if (!res.ok) {
+      if (res.status === 405) {
+        throw new Error(
+          `${fallbackError} (HTTP 405 — backend /api/* handler is not running on this host; make sure server.ts or Cloudflare Pages Functions is deployed with functions/api/[[path]].ts).`
+        );
+      }
       throw new Error(`${fallbackError} (HTTP ${res.status})`);
     }
     return {} as T;

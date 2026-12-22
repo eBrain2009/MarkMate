@@ -24,6 +24,7 @@ import {
   verifyPaymentOwnership,
   verifyProProductMatch,
 } from './dodoValidation.ts';
+import { isTavilyConfigured } from './freeWebSearch.ts';
 import { sanitizeOcrLayout } from './ocrGrounding.ts';
 import {
   classifySafeApiError,
@@ -39,6 +40,7 @@ export interface EdgeRuntimeEnv {
   NVIDIA_NIM_BASE_URL?: string;
   NVIDIA_NIM_MODEL?: string;
   NVIDIA_NIM_VISION_MODEL?: string;
+  TAVILY_API_KEY?: string;
   APP_URL?: string;
   DODO_PAYMENTS_API_KEY?: string;
   DODO_PRO_PRODUCT_ID?: string;
@@ -328,7 +330,7 @@ export async function handleEdgeApiRequest(
   defaultFirebaseApiKey: string
 ): Promise<Response> {
   const url = new URL(request.url);
-  const pathname = url.pathname;
+  const pathname = url.pathname.replace(/\/+$/, '') || '/';
   const method = request.method.toUpperCase();
 
   if (method === 'OPTIONS') {
@@ -339,12 +341,15 @@ export async function handleEdgeApiRequest(
     sanitizeSecretValue(env.FIREBASE_WEB_API_KEY) || defaultFirebaseApiKey;
 
   if (pathname === '/api/health' && method === 'GET') {
+    const tavilyReady = isTavilyConfigured(env.TAVILY_API_KEY);
     return jsonResponse({
       ok: true,
       runtime: 'cloudflare-pages',
       aiProvider: 'openrouter',
       aiModel: normalizeOpenRouterModel(env.OPENROUTER_MODEL),
       nvidiaNimConfigured: isNvidiaNimConfigured(env),
+      webSearchConfigured: tavilyReady,
+      webSearchProvider: tavilyReady ? 'tavily' : 'fallback',
     });
   }
 

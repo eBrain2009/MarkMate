@@ -3,12 +3,12 @@ import test from 'node:test';
 import {
   buildExamSearchQueries,
   decodeBingRedirectUrl,
-  isSerperConfigured,
+  isTavilyConfigured,
   parseBingHtmlSearchResults,
-  parseSerperSearchResults,
+  parseTavilySearchResults,
   parseWikipediaSearchResults,
   searchFreeWeb,
-  SERPER_API_URL,
+  TAVILY_API_URL,
 } from './freeWebSearch.ts';
 
 test('decodeBingRedirectUrl extracts and sanitizes base64 destination URLs', () => {
@@ -100,60 +100,62 @@ test('searchFreeWeb combines Bing and Wikipedia results without API keys and ign
   }
 });
 
-test('isSerperConfigured ignores empty and placeholder keys', () => {
-  assert.equal(isSerperConfigured(''), false);
-  assert.equal(isSerperConfigured('   '), false);
-  assert.equal(isSerperConfigured('MY_SERPER_API_KEY'), false);
-  assert.equal(isSerperConfigured('"test-serper-key"'), true);
+test('isTavilyConfigured ignores empty and placeholder keys', () => {
+  assert.equal(isTavilyConfigured(''), false);
+  assert.equal(isTavilyConfigured('   '), false);
+  assert.equal(isTavilyConfigured('MY_TAVILY_API_KEY'), false);
+  assert.equal(isTavilyConfigured('"tvly-test-key"'), true);
 });
 
-test('parseSerperSearchResults rejects unsafe/blocked URLs and ranks official boards first', () => {
+test('parseTavilySearchResults rejects unsafe/blocked URLs and ranks official boards first', () => {
   const payload = JSON.stringify({
-    organic: [
+    results: [
       {
         title: 'Blocked spam',
-        link: 'https://www.onlyfans.com/spam',
-        snippet: 'Cambridge 9709 mark scheme',
+        url: 'https://www.onlyfans.com/spam',
+        content: 'Cambridge 9709 mark scheme',
       },
       {
         title: 'Bad scheme',
-        link: 'javascript:alert(1)',
-        snippet: 'Cambridge 9709 mark scheme',
+        url: 'javascript:alert(1)',
+        content: 'Cambridge 9709 mark scheme',
       },
       {
         title: 'Random forum notes',
-        link: 'https://example.com/notes',
-        snippet: 'Notes for Cambridge 9709 Mathematics.',
+        url: 'https://example.com/notes',
+        content: 'Notes for Cambridge 9709 Mathematics.',
       },
       {
         title: 'Cambridge 9709 Mark Scheme 2024',
-        link: 'https://www.cambridgeinternational.org/9709-ms-2024.pdf',
-        snippet: 'Official Cambridge CAIE 9709 Mathematics May/June 2024 mark scheme.',
+        url: 'https://www.cambridgeinternational.org/9709-ms-2024.pdf',
+        content: 'Official Cambridge CAIE 9709 Mathematics May/June 2024 mark scheme.',
       },
     ],
   });
 
-  const hits = parseSerperSearchResults(payload, ['Cambridge', '9709', 'Mathematics']);
+  const hits = parseTavilySearchResults(payload, ['Cambridge', '9709', 'Mathematics']);
   assert.equal(hits.length, 2);
-  assert.equal(hits[0].provider, 'serper');
+  assert.equal(hits[0].provider, 'tavily');
   assert.equal(hits[0].uri, 'https://www.cambridgeinternational.org/9709-ms-2024.pdf');
 });
 
-test('searchFreeWeb prioritizes Serper when key is configured and sends X-API-KEY header', async () => {
+test('searchFreeWeb prioritizes Tavily when key is configured and sends Bearer header with basic depth', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
-  let capturedKey = '';
+  let capturedAuth = '';
+  let capturedBody: Record<string, unknown> = {};
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     capturedUrl = String(input);
     const headers = new Headers(init?.headers);
-    capturedKey = headers.get('X-API-KEY') ?? '';
+    capturedAuth = headers.get('Authorization') ?? '';
+    capturedBody = init?.body ? JSON.parse(String(init.body)) : {};
     return new Response(
       JSON.stringify({
-        organic: [
+        results: [
           {
             title: 'Edexcel 9MA0 01 Mark Scheme',
-            link: 'https://qualifications.pearson.com/9ma0-01-ms.pdf',
-            snippet: 'Official Edexcel Mathematics 9MA0 mark scheme.',
+            url: 'https://qualifications.pearson.com/9ma0-01-ms.pdf',
+            content: 'Official Edexcel Mathematics 9MA0 mark scheme.',
           },
         ],
       }),
@@ -165,23 +167,25 @@ test('searchFreeWeb prioritizes Serper when key is configured and sends X-API-KE
     const res = await searchFreeWeb({
       query: 'Edexcel 9MA0 Mathematics mark scheme 2024',
       keywords: ['Edexcel', '9MA0', 'Mathematics'],
-      serperApiKey: 'test-key-123',
+      tavilyApiKey: 'tvly-test-key-123',
     });
-    assert.equal(capturedUrl, SERPER_API_URL);
-    assert.equal(capturedKey, 'test-key-123');
+    assert.equal(capturedUrl, TAVILY_API_URL);
+    assert.equal(capturedAuth, 'Bearer tvly-test-key-123');
+    assert.equal(capturedBody.search_depth, 'basic');
+    assert.equal(capturedBody.include_answer, false);
     assert.equal(res.hits.length, 1);
-    assert.equal(res.hits[0].provider, 'serper');
+    assert.equal(res.hits[0].provider, 'tavily');
     assert.match(res.sources[0].uri, /qualifications\.pearson\.com/);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test('searchFreeWeb falls back to Bing/Wikipedia when Serper returns non-OK', async () => {
+test('searchFreeWeb falls back to Bing/Wikipedia when Tavily returns non-OK', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url === SERPER_API_URL) {
+    if (url === TAVILY_API_URL) {
       return new Response('rate limited', { status: 429 });
     }
     if (url.includes('bing.com/search')) {
@@ -197,7 +201,7 @@ test('searchFreeWeb falls back to Bing/Wikipedia when Serper returns non-OK', as
     const res = await searchFreeWeb({
       query: 'AQA Mathematics mark scheme',
       keywords: ['AQA', 'Mathematics'],
-      serperApiKey: 'test-key-123',
+      tavilyApiKey: 'tvly-test-key-123',
     });
     assert.equal(res.hits.length, 1);
     assert.equal(res.hits[0].provider, 'bing');
