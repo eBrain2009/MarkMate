@@ -162,6 +162,13 @@ export function PaperWorkspaceView({
     setWorkspaceNotice(null);
   }, [openPickerNonce]);
 
+  // Ensure direct /studio/:paperId reloads open the paper once Firestore resolves it
+  useEffect(() => {
+    if (!defaultShowPicker && selectedPaper && showPicker && !localDraft) {
+      setShowPicker(false);
+    }
+  }, [defaultShowPicker, selectedPaper, showPicker, localDraft]);
+
   const buildEmbeddedSolveData = useCallback(
     async (paper: PastPaper, revisionSuffix: string): Promise<EmbeddedSolvePaperInput> => {
       const sorted = [...paper.pages].sort(
@@ -274,6 +281,7 @@ export function PaperWorkspaceView({
         pages: extracted.map((p) => ({
           pageNumber: p.pageNumber,
           originalImageUrl: p.imageDataUrl,
+          thumbnailDataUrl: p.thumbnailDataUrl,
           annotations: [],
           criteria: [],
         })),

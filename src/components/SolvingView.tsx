@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Eraser,
@@ -2118,28 +2119,34 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
         <label htmlFor="solve-page-select" className="sr-only">
           Jump to page
         </label>
-        <select
-          id="solve-page-select"
-          value={currentPageNum}
-          onChange={(e) => {
-            if (editingText) commitActiveTextEditor();
-            setSelectedId(null);
-            setCurrentPageNum(Number(e.target.value));
-          }}
-          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:border-blue-800 focus:outline-none"
-        >
-          {pages.map((p) => {
-            const editCount = histories[p.pageNumber]?.present.length ?? 0;
-            return (
-              <option key={p.pageNumber} value={p.pageNumber}>
-                {compact
-                  ? `${p.pageNumber}/${pages.length}`
-                  : `Page ${p.pageNumber} of ${pages.length}`}
-                {editCount > 0 ? ` (${editCount} edits)` : ''}
-              </option>
-            );
-          })}
-        </select>
+        <div className="relative">
+          <select
+            id="solve-page-select"
+            value={currentPageNum}
+            onChange={(e) => {
+              if (editingText) commitActiveTextEditor();
+              setSelectedId(null);
+              setCurrentPageNum(Number(e.target.value));
+            }}
+            className="appearance-none rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:border-blue-800 focus:outline-none"
+          >
+            {pages.map((p) => {
+              const editCount = histories[p.pageNumber]?.present.length ?? 0;
+              return (
+                <option key={p.pageNumber} value={p.pageNumber}>
+                  {compact
+                    ? `${p.pageNumber}/${pages.length}`
+                    : `Page ${p.pageNumber} of ${pages.length}`}
+                  {editCount > 0 ? ` (${editCount} edits)` : ''}
+                </option>
+              );
+            })}
+          </select>
+          <ChevronDown
+            className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+            aria-hidden="true"
+          />
+        </div>
 
         <button
           type="button"
@@ -2441,9 +2448,6 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
             <span className="text-xs font-mono tabular-nums text-slate-600">
               {editedPageCount} {editedPageCount === 1 ? 'page' : 'pages'} edited
             </span>
-            <span className="hidden md:inline text-xs text-slate-400">
-              · Shortcuts: V/P/H/T/E · F Full Screen · Ctrl+Z
-            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -2494,7 +2498,6 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
             <p className="px-1.5 text-xs text-slate-500 font-mono tabular-nums">
               {pages.length} {pages.length === 1 ? 'page' : 'pages'} ·{' '}
               {editedPageCount} {editedPageCount === 1 ? 'page' : 'pages'} edited
-              · Shortcuts: V/P/H/T/E, F Full Screen, Ctrl+Z
             </p>
           </div>
 

@@ -1,6 +1,7 @@
 import type { User } from 'firebase/auth';
 import {
   ArrowUpRight,
+  ChevronDown,
   Download,
   FileCheck2,
   FileDown,
@@ -418,7 +419,7 @@ export function HistoryAnalyticsView({
       )}
 
       {/* Filter Bar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 lg:flex-row lg:flex-wrap lg:items-center lg:justify-start lg:gap-3">
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
           <div
             role="tablist"
@@ -483,24 +484,30 @@ export function HistoryAnalyticsView({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center lg:flex-1 lg:max-w-md">
           <label className="sr-only" htmlFor="history-board-filter">
             Filter by exam board
           </label>
-          <select
-            id="history-board-filter"
-            value={boardFilter}
-            onChange={(e) => setBoardFilter(e.target.value as ExamBoard | 'All')}
-            className="min-h-[40px] sm:min-h-0 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:py-1.5 text-sm sm:text-xs font-medium text-slate-700 focus:border-blue-800 focus:outline-none"
-          >
-            {BOARD_FILTERS.map((board) => (
-              <option key={board} value={board}>
-                {board === 'All' ? 'All Exam Boards' : board}
-              </option>
-            ))}
-          </select>
+          <div className="relative shrink-0">
+            <select
+              id="history-board-filter"
+              value={boardFilter}
+              onChange={(e) => setBoardFilter(e.target.value as ExamBoard | 'All')}
+              className="w-full min-h-[40px] sm:min-h-0 appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-8 py-2 sm:py-1.5 text-sm sm:text-xs font-medium text-slate-700 focus:border-blue-800 focus:outline-none"
+            >
+              {BOARD_FILTERS.map((board) => (
+                <option key={board} value={board}>
+                  {board === 'All' ? 'All Exam Boards' : board}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+          </div>
 
-          <div className="relative w-full sm:min-w-[200px]">
+          <div className="relative w-full sm:min-w-[200px] lg:flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
               aria-hidden="true"
@@ -763,7 +770,7 @@ export function HistoryAnalyticsView({
               <div className="flex items-center gap-2">
                 <Lightbulb className="h-4 w-4 text-amber-700" aria-hidden="true" />
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Top Marks Lost Hotspots
+                  Top Mark-Loss Hotspots
                 </h2>
               </div>
               <span className="font-mono text-xs tabular-nums text-slate-500 shrink-0">

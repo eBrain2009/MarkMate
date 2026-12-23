@@ -8,8 +8,94 @@ export const MAX_PDF_PAGES = 60;
 export interface ExtractedPdfPage {
   pageNumber: number;
   imageDataUrl: string;
+  thumbnailDataUrl: string;
   width: number;
   height: number;
+}
+
+const THUMBNAIL_CACHE_LIMIT = 120;
+const thumbnailMemoryCache = new Map<string, string>();
+
+export function createThumbnailDataUrlFromCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  targetWidth = 160,
+  quality = 0.62
+): string {
+  const srcWidth = Math.max(1, sourceCanvas.width);
+  const srcHeight = Math.max(1, sourceCanvas.height);
+  const width = Math.min(targetWidth, srcWidth);
+  const height = Math.max(1, Math.round((srcHeight / srcWidth) * width));
+
+  const thumbCanvas = document.createElement('canvas');
+  thumbCanvas.width = width;
+  thumbCanvas.height = height;
+  const thumbCtx = thumbCanvas.getContext('2d');
+  if (!thumbCtx) {
+    return '';
+  }
+  thumbCtx.fillStyle = '#ffffff';
+  thumbCtx.fillRect(0, 0, width, height);
+  thumbCtx.drawImage(sourceCanvas, 0, 0, width, height);
+  const dataUrl = thumbCanvas.toDataURL('image/jpeg', quality);
+  thumbCanvas.width = 0;
+  thumbCanvas.height = 0;
+  return dataUrl;
+}
+
+function getThumbnailCacheKey(imageUrl: string, targetWidth: number): string {
+  return `${targetWidth}:${imageUrl.length}:${imageUrl.slice(0, 64)}:${imageUrl.slice(-32)}`;
+}
+
+export async function createThumbnailFromImageUrl(
+  imageUrl: string,
+  targetWidth = 160,
+  quality = 0.62
+): Promise<string> {
+  if (!imageUrl) return '';
+  const key = getThumbnailCacheKey(imageUrl, targetWidth);
+  const cached = thumbnailMemoryCache.get(key);
+  if (cached) return cached;
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const naturalW = Math.max(1, img.naturalWidth || targetWidth);
+        const naturalH = Math.max(1, img.naturalHeight || Math.round(targetWidth * 1.41));
+        if (naturalW <= targetWidth * 1.3 && imageUrl.length < 35_000) {
+          resolve(imageUrl);
+          return;
+        }
+        const width = Math.min(targetWidth, naturalW);
+        const height = Math.max(1, Math.round((naturalH / naturalW) * width));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(imageUrl);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        const thumbUrl = canvas.toDataURL('image/jpeg', quality);
+        canvas.width = 0;
+        canvas.height = 0;
+        if (thumbnailMemoryCache.size >= THUMBNAIL_CACHE_LIMIT) {
+          const oldestKey = thumbnailMemoryCache.keys().next().value;
+          if (oldestKey) thumbnailMemoryCache.delete(oldestKey);
+        }
+        thumbnailMemoryCache.set(key, thumbUrl);
+        resolve(thumbUrl);
+      } catch {
+        resolve(imageUrl);
+      }
+    };
+    img.onerror = () => resolve(imageUrl);
+    img.src = imageUrl;
+  });
 }
 
 export async function extractPdfToImages(
@@ -69,9 +155,13 @@ export async function extractPdfToImages(
         imageDataUrl = canvas.toDataURL('image/jpeg', 0.54);
       }
 
+      const thumbnailDataUrl =
+        createThumbnailDataUrlFromCanvas(canvas, 160, 0.62) || imageDataUrl;
+
       pages.push({
         pageNumber: pageNum,
         imageDataUrl,
+        thumbnailDataUrl,
         width,
         height,
       });

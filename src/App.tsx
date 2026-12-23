@@ -14,7 +14,6 @@ import {
   type DodoStatus,
   type PaymentNotice,
 } from './components/SubscriptionView';
-import { ThemeToggle } from './components/ThemeToggle';
 import { auth } from './firebase';
 import {
   activateProPlanInFirestore,
@@ -34,6 +33,11 @@ import type {
 import { parseApiJsonResponse } from './utils/apiResponse';
 import { parseDodoReturnParams } from './utils/dodoValidation';
 import { FREE_PREVIEW_LIMIT } from './utils/quota';
+import {
+  buildAppPath,
+  buildWorkspacePath,
+  parseAppRoute,
+} from './utils/routing';
 import {
   applyThemeToDocument,
   getInitialBrowserTheme,
@@ -70,16 +74,28 @@ const DEFAULT_DODO_STATUS: DodoStatus = {
 };
 
 export default function App() {
+  const initialRoute = useMemo(
+    () => parseAppRoute(window.location.pathname),
+    []
+  );
   const initialBrowse = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('browse') === '1' || params.get('autostart') === '1';
-  }, []);
+    return (
+      params.get('browse') === '1' ||
+      params.get('autostart') === '1' ||
+      initialRoute.kind === 'workspace'
+    );
+  }, [initialRoute.kind]);
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [explorePublic, setExplorePublic] = useState(initialBrowse);
-  const [unauthView, setUnauthView] = useState<'landing' | 'auth'>('landing');
-  const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>('signin');
+  const [unauthView, setUnauthView] = useState<'landing' | 'auth'>(
+    initialRoute.kind === 'auth' ? 'auth' : 'landing'
+  );
+  const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>(
+    initialRoute.kind === 'auth' ? initialRoute.mode : 'signin'
+  );
   const [verificationTick, setVerificationTick] = useState(0);
   const [theme, setTheme] = useState<ThemeMode>(getInitialBrowserTheme);
 
@@ -100,6 +116,9 @@ export default function App() {
   const [engagementMap, setEngagementMap] = useState<
     Record<string, PaperEngagement>
   >({});
+  const [ownerProfilesByUid, setOwnerProfilesByUid] = useState<
+    Record<string, PublicProfile | null>
+  >({});
   const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(
     null
   );
@@ -112,19 +131,36 @@ export default function App() {
     null
   );
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('library');
-  const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(
+    initialRoute.kind === 'workspace' ? initialRoute.tab : 'library'
+  );
+  const [selectedPaperId, setSelectedPaperId] = useState<string | null>(
+    initialRoute.kind === 'workspace' && initialRoute.tab === 'studio'
+      ? initialRoute.paperId ?? null
+      : null
+  );
   const [selectedProfileUid, setSelectedProfileUid] = useState<string | null>(
-    null
+    initialRoute.kind === 'workspace' && initialRoute.tab === 'profile'
+      ? initialRoute.profileUid ?? null
+      : null
   );
   const [focusCommentsNonce, setFocusCommentsNonce] = useState(0);
   const [openPaperNonce, setOpenPaperNonce] = useState(0);
   const [openPickerNonce, setOpenPickerNonce] = useState(0);
-  const [studioStartInPicker, setStudioStartInPicker] = useState(true);
+  const [studioStartInPicker, setStudioStartInPicker] = useState(
+    !(
+      initialRoute.kind === 'workspace' &&
+      initialRoute.tab === 'studio' &&
+      Boolean(initialRoute.paperId)
+    )
+  );
 
   const confirmedSessionRef = useRef<string | null>(null);
   const checksUsedRef = useRef(subscription.checksUsed);
   checksUsedRef.current = subscription.checksUsed;
+  const subscribedOwnerUidsRef = useRef<Set<string>>(new Set());
+  const ownerUnsubsRef = useRef<Map<string, () => void>>(new Map());
+  const isPoppingHistoryRef = useRef(false);
 
   // Listen to Firebase Auth state
   useEffect(() => {
@@ -185,6 +221,112 @@ export default function App() {
   const inWorkspace = Boolean(
     (user && user.emailVerified) || explorePublic
   );
+
+  // Subscribe to owner public profiles so displayed author always matches ownerId
+  useEffect(() => {
+    if (!inWorkspace) return;
+    const ownerIds = new Set<string>();
+    for (const p of firestorePapers) {
+      if (p.ownerId) ownerIds.add(p.ownerId);
+    }
+    for (const oid of ownerIds) {
+      if (subscribedOwnerUidsRef.current.has(oid)) continue;
+      subscribedOwnerUidsRef.current.add(oid);
+      const unsub = subscribePublicProfile(oid, (prof) => {
+        setOwnerProfilesByUid((prev) => ({ ...prev, [oid]: prof }));
+      });
+      ownerUnsubsRef.current.set(oid, unsub);
+    }
+  }, [inWorkspace, firestorePapers]);
+
+  useEffect(() => {
+    const unsubs = ownerUnsubsRef.current;
+    const subscribed = subscribedOwnerUidsRef.current;
+    return () => {
+      for (const unsub of unsubs.values()) unsub();
+      unsubs.clear();
+      subscribed.clear();
+    };
+  }, []);
+
+  // Sync browser back/forward history with app route state
+  useEffect(() => {
+    const onPopState = () => {
+      const route = parseAppRoute(window.location.pathname);
+      isPoppingHistoryRef.current = true;
+      if (route.kind === 'home') {
+        if (user?.emailVerified) {
+          setExplorePublic(true);
+          setActiveTab('library');
+        } else {
+          setExplorePublic(false);
+          setUnauthView('landing');
+        }
+      } else if (route.kind === 'auth') {
+        setExplorePublic(false);
+        setAuthInitialMode(route.mode);
+        setUnauthView('auth');
+      } else {
+        setExplorePublic(true);
+        setActiveTab(route.tab);
+        if (route.tab === 'studio') {
+          setSelectedPaperId(route.paperId ?? null);
+          setStudioStartInPicker(!route.paperId);
+          if (route.paperId) {
+            setOpenPaperNonce((n) => n + 1);
+          }
+        } else if (route.tab === 'profile') {
+          setSelectedProfileUid(route.profileUid ?? null);
+        }
+      }
+      window.setTimeout(() => {
+        isPoppingHistoryRef.current = false;
+      }, 0);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [user]);
+
+  // Keep browser URL in sync with active screen/paper/channel while preserving payment query params
+  useEffect(() => {
+    if (!authReady || isPoppingHistoryRef.current) return;
+    const search = window.location.search;
+    const hasDodoParams =
+      search.includes('dodo_status=') ||
+      search.includes('payment_id=') ||
+      search.includes('subscription_id=') ||
+      search.includes('session_id=');
+    if (hasDodoParams) return;
+
+    const targetPath = inWorkspace
+      ? buildWorkspacePath(activeTab, {
+          paperId: selectedPaperId,
+          profileUid: selectedProfileUid,
+          currentUserUid: user?.emailVerified ? user.uid : null,
+        })
+      : buildAppPath(
+          unauthView === 'auth'
+            ? { kind: 'auth', mode: authInitialMode }
+            : { kind: 'home' }
+        );
+
+    if (window.location.pathname !== targetPath) {
+      const nextUrl =
+        targetPath === '/library' && search.includes('browse=1')
+          ? targetPath
+          : `${targetPath}${window.location.pathname === '/' && !inWorkspace ? search : ''}`;
+      window.history.pushState({}, '', nextUrl);
+    }
+  }, [
+    authReady,
+    inWorkspace,
+    activeTab,
+    selectedPaperId,
+    selectedProfileUid,
+    unauthView,
+    authInitialMode,
+    user,
+  ]);
 
   useEffect(() => {
     if (!authReady || !inWorkspace) return;
@@ -336,16 +478,42 @@ export default function App() {
     return Array.from(map.values())
       .map((p) => {
         const eng = engagementMap[p.id];
-        if (!eng) return p;
+        const isCurrentOwner = Boolean(
+          user?.emailVerified && p.ownerId && p.ownerId === user.uid
+        );
+        const resolvedOwnerProfile = p.ownerId
+          ? isCurrentOwner
+            ? currentProfile ?? ownerProfilesByUid[p.ownerId]
+            : ownerProfilesByUid[p.ownerId]
+          : null;
+        const resolvedSharedBy =
+          resolvedOwnerProfile?.displayName ||
+          (isCurrentOwner
+            ? user?.displayName || user?.email?.split('@')[0]
+            : undefined) ||
+          p.sharedBy;
+
         return {
           ...p,
-          likeCount: eng.likeCount,
-          likedByMe: eng.likedByMe,
-          commentCount: eng.commentCount,
+          sharedBy: resolvedSharedBy,
+          ...(eng
+            ? {
+                likeCount: eng.likeCount,
+                likedByMe: eng.likedByMe,
+                commentCount: eng.commentCount,
+              }
+            : {}),
         };
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [firestorePapers, localOverlayMap, engagementMap]);
+  }, [
+    firestorePapers,
+    localOverlayMap,
+    engagementMap,
+    ownerProfilesByUid,
+    currentProfile,
+    user,
+  ]);
 
   const selectedPaper = useMemo(
     () =>
@@ -536,6 +704,13 @@ export default function App() {
     );
   }
 
+  const activeProfileUid =
+    selectedProfileUid ?? (user?.emailVerified ? user.uid : null);
+
+  const isViewingOwnChannel = Boolean(
+    user?.emailVerified && activeProfileUid === user.uid
+  );
+
   const breadcrumbLabel =
     activeTab === 'library'
       ? 'Shared Library'
@@ -544,11 +719,13 @@ export default function App() {
         : activeTab === 'history'
           ? 'History & Analytics'
           : activeTab === 'profile'
-            ? 'Creator Channel'
-            : 'Plan & Usage ($20/mo)';
+            ? isViewingOwnChannel
+              ? 'My Channel'
+              : 'Channel'
+            : 'Plan & Usage';
 
-  const activeProfileUid =
-    selectedProfileUid ?? (user?.emailVerified ? user.uid : null);
+  const showHeaderUploadButton =
+    activeTab !== 'studio' && activeTab !== 'profile';
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
@@ -575,16 +752,17 @@ export default function App() {
             <span className="truncate">{breadcrumbLabel}</span>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <ThemeToggle theme={theme} onToggle={handleToggleTheme} variant="icon" />
-            <button
-              type="button"
-              onClick={handleOpenUploadPicker}
-              className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              Open / Upload PDF
-            </button>
-          </div>
+          {showHeaderUploadButton && (
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleOpenUploadPicker}
+                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                Open / Upload PDF
+              </button>
+            </div>
+          )}
         </header>
 
         <main className="mx-auto w-full max-w-[1200px] flex-1 px-3.5 pt-4 pb-24 sm:px-6 sm:pt-6 lg:px-8 lg:py-8">

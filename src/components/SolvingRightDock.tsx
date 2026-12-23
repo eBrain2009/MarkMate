@@ -632,7 +632,7 @@ export function SolvingRightDock({
           )}
         </div>
 
-        <div>
+        <div className="relative">
           <label htmlFor="solve-font-family" className="sr-only">
             Font Family
           </label>
@@ -644,7 +644,7 @@ export function SolvingRightDock({
                 fontFamily: e.target.value as SolveFontFamily,
               })
             }
-            className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-900 hover:bg-slate-100 focus:border-blue-800 focus:bg-white focus:outline-none"
+            className="w-full appearance-none rounded-lg border border-slate-200 bg-slate-50/70 pl-2.5 pr-8 py-1.5 text-xs font-medium text-slate-900 hover:bg-slate-100 focus:border-blue-800 focus:bg-white focus:outline-none"
           >
             {SOLVE_FONT_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -652,6 +652,10 @@ export function SolvingRightDock({
               </option>
             ))}
           </select>
+          <ChevronDown
+            className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+            aria-hidden="true"
+          />
         </div>
 
         <div className="flex items-center gap-2">
@@ -781,29 +785,34 @@ export function SolvingRightDock({
 
       {/* Page Guide & View */}
       <div className="px-3.5 py-3 space-y-2.5">
-        <div
-          role="group"
-          aria-label="Page guide pattern"
-          className="grid grid-cols-3 rounded-lg bg-slate-100 p-0.5"
-        >
-          {GUIDE_OPTIONS.map((opt) => {
-            const selected = guidePattern === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => onSelectGuide(opt.id)}
-                className={`rounded-md py-1 text-[11px] font-medium transition-colors ${
-                  selected
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-slate-500 shrink-0">
+            Paper:
+          </span>
+          <div
+            role="group"
+            aria-label="Page guide pattern"
+            className="grid flex-1 grid-cols-3 rounded-lg bg-slate-100 p-0.5"
+          >
+            {GUIDE_OPTIONS.map((opt) => {
+              const selected = guidePattern === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => onSelectGuide(opt.id)}
+                  className={`rounded-md py-1 text-[11px] font-medium transition-colors ${
+                    selected
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">

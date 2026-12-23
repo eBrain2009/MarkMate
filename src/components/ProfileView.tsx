@@ -109,10 +109,9 @@ export function ProfileView({
 
   const fallbackName =
     profile?.displayName ||
-    allCreatorPapers[0]?.sharedBy ||
     (isSelf
       ? currentUser?.displayName || currentUser?.email?.split('@')[0]
-      : undefined) ||
+      : allCreatorPapers[0]?.sharedBy) ||
     'MarkMate Creator';
 
   const fallbackHandle =
@@ -194,19 +193,19 @@ export function ProfileView({
       </div>
 
       {/* YouTube-style Channel Banner + Header Card */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div className="rounded-xl border border-slate-200 bg-white">
         <div
-          className={`h-24 sm:h-32 w-full bg-gradient-to-r ${activeTheme.bannerClass} relative`}
+          className={`relative h-24 sm:h-32 w-full overflow-hidden rounded-t-[11px] bg-gradient-to-r ${activeTheme.bannerClass}`}
           aria-hidden="true"
         >
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.14),transparent_55%)]" />
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.14),transparent_55%)]" />
         </div>
 
-        <div className="px-5 pb-5 sm:px-7 sm:pb-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between -mt-9 sm:-mt-10">
+        <div className="relative z-10 px-5 pb-5 sm:px-7 sm:pb-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between -mt-10 sm:-mt-12">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-5">
               <div
-                className={`flex h-20 w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center rounded-2xl border-4 border-white font-display text-2xl font-bold shadow-sm ${activeTheme.avatarClass}`}
+                className={`relative z-10 flex h-20 w-20 sm:h-24 sm:w-24 shrink-0 items-center justify-center rounded-2xl border-4 border-white font-display text-2xl font-bold shadow-sm ${activeTheme.avatarClass}`}
                 aria-hidden="true"
               >
                 {initials}
@@ -593,6 +592,7 @@ export function ProfileView({
                     {firstPage ? (
                       <img
                         src={
+                          firstPage.thumbnailDataUrl ||
                           firstPage.annotatedImageUrl ||
                           firstPage.originalImageUrl
                         }
@@ -677,7 +677,7 @@ export function ProfileView({
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
-                  {isSelf ? (
+                  {isSelf && currentUser && paper.ownerId === currentUser.uid ? (
                     <button
                       type="button"
                       onClick={() =>

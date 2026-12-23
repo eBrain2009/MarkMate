@@ -75,7 +75,7 @@ export function Sidebar({
       {/* Desktop Sidebar */}
       <aside
         aria-label="Workspace navigation"
-        className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between border-r border-slate-200 bg-white"
+        className="hidden lg:flex lg:sticky lg:top-0 lg:h-dvh lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between lg:overflow-y-auto border-r border-slate-200 bg-white"
       >
         <div className="px-5 py-6">
           <button

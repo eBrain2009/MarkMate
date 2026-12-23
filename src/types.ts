@@ -124,6 +124,7 @@ export interface MarkingCriterion {
 export interface PaperPage {
   pageNumber: number;
   originalImageUrl: string;
+  thumbnailDataUrl?: string;
   annotatedImageUrl?: string;
   annotations: ExaminerAnnotation[];
   criteria: MarkingCriterion[];

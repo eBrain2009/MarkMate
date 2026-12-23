@@ -464,7 +464,13 @@ export function SubscriptionView({
             {remaining} checks
           </div>
           <div className="mt-1 text-[11px] sm:text-xs text-slate-600">
-            Resets {new Date(subscription.billingCycleEnd).toLocaleDateString()}
+            Resets{' '}
+            {new Date(subscription.billingCycleEnd).toLocaleDateString('en-US', {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+              timeZone: 'UTC',
+            })}
           </div>
         </div>
 
@@ -473,7 +479,9 @@ export function SubscriptionView({
             Effective Rate
           </div>
           <div className="mt-1.5 font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900">
-            {costPerCheck} / check
+            {subscription.priceUsdMonthly <= 0
+              ? 'Free'
+              : `${costPerCheck} / check`}
           </div>
           <div className="mt-1 text-[11px] sm:text-xs text-slate-600">
             Web mark scheme search
@@ -484,23 +492,25 @@ export function SubscriptionView({
       {/* Pricing Plans */}
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-2">
         <div
-          className={`rounded-xl border p-4 sm:p-6 flex flex-col justify-between ${
+          className={`rounded-xl border-2 p-4 sm:p-6 flex flex-col justify-between bg-white ${
             subscription.planId === 'pro_20'
-              ? 'border-blue-800 bg-white'
-              : 'border-slate-200 bg-white'
+              ? 'border-blue-800 ring-1 ring-blue-800/15'
+              : 'border-blue-800/80 ring-1 ring-blue-800/10'
           }`}
         >
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div>
-                <div className="text-xs font-medium text-blue-800">
-                  For active exam revision
+                <div className="text-xs font-semibold text-blue-800">
+                  {subscription.planId === 'pro_20'
+                    ? 'Active · For active exam revision'
+                    : 'Recommended · For active exam revision'}
                 </div>
                 <h2 className="mt-1 font-display text-xl font-bold text-slate-900">
                   MarkMate Pro
                 </h2>
               </div>
-              <div className="text-right">
+              <div className="text-right shrink-0">
                 <span className="font-display text-3xl font-bold tabular-nums text-slate-900">
                   ${PRO_PLAN_PRICE_USD}
                 </span>
@@ -509,33 +519,33 @@ export function SubscriptionView({
             </div>
 
             <dl className="mt-5 divide-y divide-slate-100 border-t border-slate-100 text-sm">
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">Monthly past-paper checks</dt>
-                <dd className="font-mono font-semibold tabular-nums text-slate-900">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Monthly past-paper checks</dt>
+                <dd className="font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                   {PRO_PLAN_MONTHLY_LIMIT} checks / mo
                 </dd>
               </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">PDF-to-image page extraction</dt>
-                <dd className="font-mono tabular-nums text-slate-900">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">PDF-to-image page extraction</dt>
+                <dd className="font-mono tabular-nums text-slate-900 whitespace-nowrap">
                   Up to 60 pages / paper
                 </dd>
               </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">Live web mark scheme search</dt>
-                <dd className="font-medium text-slate-900">
-                  Cambridge, Edexcel, AQA, OCR, IB
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Live web mark scheme search</dt>
+                <dd className="font-medium text-slate-900 text-right whitespace-nowrap text-xs sm:text-sm">
+                  CAIE, Edexcel, AQA, OCR, IB, WJEC
                 </dd>
               </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">Exports &amp; study tools</dt>
-                <dd className="font-medium text-slate-900">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Exports &amp; study tools</dt>
+                <dd className="font-medium text-slate-900 whitespace-nowrap">
                   Annotated .PDF + Analytics
                 </dd>
               </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">Billing provider</dt>
-                <dd className="font-medium text-slate-900">Dodo Payments</dd>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Billing provider</dt>
+                <dd className="font-medium text-slate-900 whitespace-nowrap">Dodo Payments</dd>
               </div>
             </dl>
           </div>
@@ -692,24 +702,20 @@ export function SubscriptionView({
           </div>
         </div>
 
-        <div
-          className={`rounded-xl border p-4 sm:p-6 flex flex-col justify-between ${
-            subscription.planId === 'starter_free'
-              ? 'border-slate-900 bg-white'
-              : 'border-slate-200 bg-white'
-          }`}
-        >
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 flex flex-col justify-between">
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div>
                 <div className="text-xs font-medium text-slate-500">
-                  For initial script testing
+                  {subscription.planId === 'starter_free'
+                    ? 'Active · For initial script testing'
+                    : 'For initial script testing'}
                 </div>
                 <h2 className="mt-1 font-display text-xl font-bold text-slate-900">
                   Starter Preview
                 </h2>
               </div>
-              <div className="text-right">
+              <div className="text-right shrink-0">
                 <span className="font-display text-3xl font-bold tabular-nums text-slate-900">
                   $0
                 </span>
@@ -718,26 +724,32 @@ export function SubscriptionView({
             </div>
 
             <dl className="mt-5 divide-y divide-slate-100 border-t border-slate-100 text-sm">
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">Monthly past-paper checks</dt>
-                <dd className="font-mono font-semibold tabular-nums text-slate-900">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Monthly past-paper checks</dt>
+                <dd className="font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                   {FREE_PREVIEW_LIMIT} checks / mo
                 </dd>
               </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">Community library &amp; Solving</dt>
-                <dd className="font-medium text-slate-900">Included</dd>
-              </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">PDF-to-image extractor</dt>
-                <dd className="font-mono tabular-nums text-slate-900">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">PDF-to-image page extraction</dt>
+                <dd className="font-mono tabular-nums text-slate-900 whitespace-nowrap">
                   Up to 60 pages / paper
                 </dd>
               </div>
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="text-slate-600">Quota cap enforcement</dt>
-                <dd className="font-mono tabular-nums text-slate-900">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Community library &amp; Solving</dt>
+                <dd className="font-medium text-slate-900 whitespace-nowrap">Included</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Quota cap enforcement</dt>
+                <dd className="font-mono tabular-nums text-slate-900 whitespace-nowrap">
                   Stops at 3 checks
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Billing</dt>
+                <dd className="font-medium text-slate-900 whitespace-nowrap">
+                  Free · no card required
                 </dd>
               </div>
             </dl>
@@ -816,7 +828,11 @@ export function SubscriptionView({
                       {entry.sourcesCount}
                     </td>
                     <td className="px-5 py-3 text-right font-mono text-xs tabular-nums text-slate-500">
-                      {new Date(entry.checkedAt).toLocaleDateString()}
+                      {new Date(entry.checkedAt).toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })}
                     </td>
                   </tr>
                 ))
