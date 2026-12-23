@@ -100,6 +100,15 @@ async function startServer() {
 
   app.use(express.json({ limit: '25mb' }));
 
+  app.get('/api/storage/status', (_req, res) => {
+    res.json({
+      d1Configured: false,
+      r2Configured: false,
+      ready: false,
+      mode: 'firestore-fallback',
+    });
+  });
+
   app.get('/api/health', (_req, res) => {
     const tavilyReady = isTavilyConfigured();
     res.json({

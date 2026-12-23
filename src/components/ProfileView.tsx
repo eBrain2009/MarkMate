@@ -31,6 +31,7 @@ import {
   normalizeHandle,
   type ProfileChannelTab,
 } from '../utils/profiles';
+import { InkTick, InkUnderline, MessyNote } from './HandMarks';
 
 interface ProfileViewProps {
   profileUserId: string;
@@ -212,14 +213,24 @@ export function ProfileView({
               </div>
 
               <div className="pt-1 sm:pt-10">
-                <h1
-                  id="profile-channel-heading"
-                  className="font-display text-2xl font-bold tracking-tight text-slate-900"
-                >
-                  {loadingProfile && !profile && allCreatorPapers.length === 0
-                    ? 'Loading channel...'
-                    : fallbackName}
-                </h1>
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                  <h1
+                    id="profile-channel-heading"
+                    className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900"
+                  >
+                    {loadingProfile && !profile && allCreatorPapers.length === 0 ? (
+                      'Loading channel...'
+                    ) : (
+                      <InkUnderline tone="red">{fallbackName}</InkUnderline>
+                    )}
+                  </h1>
+                  <span className="inline-flex items-center gap-1">
+                    <InkTick size={15} />
+                    <MessyNote tone="green" rotate={-3} className="text-2xl">
+                      {isSelf ? 'your shelf!' : 'creator!'}
+                    </MessyNote>
+                  </span>
+                </div>
 
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
                   <span className="font-mono font-medium text-slate-800">

@@ -16,7 +16,7 @@ import {
 } from '../services/firestoreService';
 import type { SubscriptionState } from '../types';
 import { parseApiJsonResponse } from '../utils/apiResponse';
-import { InkHighlight, InkUnderline, MessyNote } from './HandMarks';
+import { InkCircle, InkHighlight, InkUnderline, MessyNote } from './HandMarks';
 import {
   COST_PER_PAGE_USD,
   PRO_PLAN_MONTHLY_LIMIT,
@@ -501,7 +501,12 @@ export function SubscriptionView({
 
       {/* Pricing Plans */}
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-2">
-        <div className="rounded-2xl border border-blue-700/70 bg-white p-5 sm:p-6 flex flex-col justify-between ring-1 ring-blue-700/10 shadow-[0_8px_28px_-14px_rgba(29,78,216,0.22)]">
+        <div className="relative rounded-2xl border border-blue-700/70 bg-white p-5 sm:p-6 flex flex-col justify-between ring-1 ring-blue-700/10 shadow-[0_8px_28px_-14px_rgba(29,78,216,0.22)]">
+          <div className="absolute -top-4 right-5 z-10 hidden sm:block">
+            <MessyNote tone="red" rotate={5} className="bg-white dark:bg-[#0a0a0a] px-2 text-2xl">
+              best for mocks!
+            </MessyNote>
+          </div>
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div>
@@ -515,7 +520,7 @@ export function SubscriptionView({
                 </h2>
               </div>
               <div className="text-right shrink-0">
-                <span className="font-display text-3xl font-bold tabular-nums text-slate-900">
+                <span className="font-hand text-5xl font-bold tabular-nums text-slate-900 leading-none">
                   ${PRO_PLAN_PRICE_USD}
                 </span>
                 <span className="text-xs text-slate-500"> / month</span>
@@ -526,13 +531,19 @@ export function SubscriptionView({
               <div className="flex items-center justify-between gap-3 py-2.5">
                 <dt className="text-slate-600 shrink-0">Stable mode allowance</dt>
                 <dd className="font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                  {PRO_PLAN_MONTHLY_LIMIT.toLocaleString()} pages / mo
+                  <InkHighlight tone="amber">
+                    {PRO_PLAN_MONTHLY_LIMIT.toLocaleString()} pages / mo
+                  </InkHighlight>
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3 py-2.5">
                 <dt className="text-slate-600 shrink-0">Credit rate per page</dt>
                 <dd className="font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                  {formatUsd(COST_PER_PAGE_USD)} / page
+                  <InkCircle tone="red" className="px-2 py-0">
+                    <span className="font-semibold text-[#dc2626]">
+                      {formatUsd(COST_PER_PAGE_USD)} / page
+                    </span>
+                  </InkCircle>
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3 py-2.5">
@@ -708,7 +719,12 @@ export function SubscriptionView({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 flex flex-col justify-between shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="relative rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 flex flex-col justify-between shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="absolute -top-4 right-5 z-10 hidden sm:block">
+            <MessyNote tone="green" rotate={-3} className="bg-white dark:bg-[#0a0a0a] px-2 text-2xl">
+              zero credits needed!
+            </MessyNote>
+          </div>
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div>
@@ -722,8 +738,8 @@ export function SubscriptionView({
                 </h2>
               </div>
               <div className="text-right shrink-0">
-                <span className="font-display text-3xl font-bold tabular-nums text-slate-900">
-                  $0
+                <span className="font-hand text-5xl font-bold tabular-nums text-slate-900 leading-none">
+                  <InkUnderline tone="green">$0</InkUnderline>
                 </span>
                 <span className="text-xs text-slate-500"> / month</span>
               </div>

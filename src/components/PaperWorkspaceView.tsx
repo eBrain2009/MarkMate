@@ -54,6 +54,12 @@ import {
   type SolvingViewHandle,
 } from './SolvingView';
 import { StudioView } from './StudioView';
+import {
+  InkHighlight,
+  InkTick,
+  InkUnderline,
+  MessyNote,
+} from './HandMarks';
 
 export type WorkspacePaperMode = 'solve' | 'check';
 type StudioScreenMode = 'hub' | WorkspacePaperMode;
@@ -627,15 +633,30 @@ export function PaperWorkspaceView({
         <section aria-labelledby="workspace-picker-heading" className="space-y-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h1
-                id="workspace-picker-heading"
-                className="font-display text-2xl font-bold tracking-tight text-slate-900 text-balance"
-              >
-                Paper Studio
-              </h1>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h1
+                  id="workspace-picker-heading"
+                  className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance"
+                >
+                  Paper <InkUnderline tone="red">Studio</InkUnderline>
+                </h1>
+                <span className="inline-flex items-center gap-1">
+                  <InkTick size={16} />
+                  <MessyNote tone="green" rotate={-3} className="text-2xl">
+                    write or mark!
+                  </MessyNote>
+                </span>
+              </div>
               <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-                Open any PDF past paper or blank sheet, then choose Read &amp;
-                Write or AI Check.
+                Open any PDF past paper or blank sheet, then choose{' '}
+                <span className="font-script text-[1.12em] text-slate-900">
+                  Read &amp; Write
+                </span>{' '}
+                or{' '}
+                <InkHighlight tone="amber" className="text-slate-900 font-medium">
+                  AI Check
+                </InkHighlight>
+                .
               </p>
             </div>
 
@@ -1157,31 +1178,39 @@ export function PaperWorkspaceView({
               aria-label="Choose how to open this past paper"
               className="mx-auto max-w-4xl py-6 sm:py-12"
             >
-              <div className="text-center mb-8">
-                <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-                  Choose how to work on this paper
+              <div className="text-center mb-9">
+                <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                  Choose how to work on this{' '}
+                  <InkHighlight tone="amber">paper</InkHighlight>
                 </h2>
-                <p className="mt-2 text-sm text-slate-500">
+                <p className="mt-2.5 text-sm text-slate-500">
                   Open the full document for reading and writing, or run mark-scheme AI checking.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                 {/* Card 1: Read & Write */}
                 <button
                   type="button"
                   data-testid="studio-mode-readwrite"
                   onClick={() => void handleSwitchMode('solve')}
-                  className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-7 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:-translate-y-0.5 hover:border-blue-700/60 hover:shadow-[0_14px_32px_-16px_rgba(29,78,216,0.22)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
+                  className="group relative flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-7 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:-translate-y-0.5 hover:border-slate-400 hover:shadow-[0_14px_32px_-16px_rgba(15,23,42,0.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
                 >
+                  <MessyNote
+                    tone="ink"
+                    rotate={4}
+                    className="absolute -top-3.5 right-5 bg-white dark:bg-[#0a0a0a] px-2 text-2xl"
+                  >
+                    full scroll!
+                  </MessyNote>
                   <div>
                     <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-800 ring-1 ring-blue-100">
                       <BookOpen className="h-6 w-6" aria-hidden="true" />
                     </div>
                     <h3 className="mt-5 font-display text-xl font-bold tracking-tight text-slate-900">
-                      Read &amp; Write
+                      <InkUnderline tone="amber">Read &amp; Write</InkUnderline>
                     </h3>
-                    <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                    <p className="mt-2.5 text-sm leading-relaxed text-slate-600">
                       Scroll through the entire past paper smoothly with a clean,
                       Google Docs-style editing bar for pen, highlighter, and
                       typed notes.
@@ -1204,16 +1233,22 @@ export function PaperWorkspaceView({
                   type="button"
                   data-testid="studio-mode-aicheck"
                   onClick={() => void handleSwitchMode('check')}
-                  className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-7 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:-translate-y-0.5 hover:border-emerald-700/60 hover:shadow-[0_14px_32px_-16px_rgba(5,150,105,0.2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                  className="group relative flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-7 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:-translate-y-0.5 hover:border-emerald-700/60 hover:shadow-[0_14px_32px_-16px_rgba(5,150,105,0.2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
                 >
+                  <span className="absolute -top-3.5 right-5 inline-flex items-center gap-1 bg-white dark:bg-[#0a0a0a] px-2">
+                    <InkTick size={16} />
+                    <MessyNote tone="red" rotate={-3} className="text-2xl">
+                      red ink marks!
+                    </MessyNote>
+                  </span>
                   <div>
                     <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800 ring-1 ring-emerald-100">
                       <ClipboardCheck className="h-6 w-6" aria-hidden="true" />
                     </div>
                     <h3 className="mt-5 font-display text-xl font-bold tracking-tight text-slate-900">
-                      AI Check
+                      <InkUnderline tone="red" double>AI Check</InkUnderline>
                     </h3>
-                    <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                    <p className="mt-2.5 text-sm leading-relaxed text-slate-600">
                       Grade your answers against official mark schemes with
                       red-ink annotations, question-by-question marks, and
                       examiner feedback.

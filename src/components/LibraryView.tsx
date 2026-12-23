@@ -284,8 +284,11 @@ export function LibraryView({
                       <span>{paper.session}</span>
                     </div>
 
-                    <h2 className="mt-1.5 font-display text-base font-semibold text-slate-900 truncate">
-                      {paper.title}
+                    <h2 className="mt-1.5 flex items-center gap-1.5 font-display text-base font-semibold text-slate-900">
+                      <span className="truncate">{paper.title}</span>
+                      {checkedPages > 0 && (
+                        <InkTick size={15} className="shrink-0" />
+                      )}
                     </h2>
 
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">

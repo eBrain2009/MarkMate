@@ -26,6 +26,7 @@ import {
   type HistoryTimeframe,
 } from '../utils/analytics';
 import { ExportPdfModal } from './ExportPdfModal';
+import { InkHighlight, InkTick, InkUnderline, MessyNote } from './HandMarks';
 
 interface HistoryAnalyticsViewProps {
   user: User | null;
@@ -378,11 +379,24 @@ export function HistoryAnalyticsView({
       {/* Page Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Exam History &amp; Smart Analytics
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Track marking accuracy over time, surface deduction hotspots, and target weak exam boards.
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+              Exam History &amp;{' '}
+              <InkUnderline tone="red">Smart Analytics</InkUnderline>
+            </h1>
+            <span className="inline-flex items-center gap-1">
+              <InkTick size={16} />
+              <MessyNote tone="green" rotate={-3} className="text-2xl">
+                spot weak marks!
+              </MessyNote>
+            </span>
+          </div>
+          <p className="mt-1.5 text-sm text-slate-600">
+            Track marking accuracy over time, surface{' '}
+            <InkHighlight tone="amber" className="text-slate-900 font-medium">
+              deduction hotspots
+            </InkHighlight>
+            , and target weak exam boards.
           </p>
         </div>
 

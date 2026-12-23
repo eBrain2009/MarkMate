@@ -32,8 +32,17 @@ import {
   sanitizeSecretValue,
 } from './openrouter.ts';
 import { EXAM_BOARDS } from './papers.ts';
+import {
+  buildR2PageObjectKey,
+  decodeDataUrlToBytes,
+  getCloudflareStorageStatus,
+  mapPaperRowToClient,
+  sanitizeStorageKeySegment,
+  type CloudflareStorageEnv,
+  type StoragePaperRow,
+} from './cloudflareStorage.ts';
 
-export interface EdgeRuntimeEnv {
+export interface EdgeRuntimeEnv extends CloudflareStorageEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
   NVIDIA_NIM_API_KEY?: string;
@@ -342,15 +351,206 @@ export async function handleEdgeApiRequest(
 
   if (pathname === '/api/health' && method === 'GET') {
     const tavilyReady = isTavilyConfigured(env.TAVILY_API_KEY);
+    const storage = getCloudflareStorageStatus(env);
     return jsonResponse({
       ok: true,
       runtime: 'cloudflare-pages',
+      storage,
       aiProvider: 'openrouter',
       aiModel: normalizeOpenRouterModel(env.OPENROUTER_MODEL),
       nvidiaNimConfigured: isNvidiaNimConfigured(env),
       webSearchConfigured: tavilyReady,
       webSearchProvider: tavilyReady ? 'tavily' : 'fallback',
     });
+  }
+
+  if (pathname === '/api/storage/status' && method === 'GET') {
+    return jsonResponse(getCloudflareStorageStatus(env));
+  }
+
+  if (pathname === '/api/storage/papers' && method === 'GET') {
+    if (!env.DB) {
+      return jsonResponse({
+        papers: [],
+        configured: false,
+        hint: 'Bind Cloudflare D1 as DB in wrangler.toml to serve papers from the edge.',
+      });
+    }
+    const verifiedUser = await verifyFirebaseIdTokenEdge(
+      request.headers.get('Authorization'),
+      firebaseApiKey
+    );
+    const stmt = verifiedUser?.uid
+      ? env.DB.prepare(
+          `SELECT * FROM papers WHERE is_community_shared = 1 OR owner_id = ? ORDER BY created_at DESC LIMIT 40`
+        ).bind(verifiedUser.uid)
+      : env.DB.prepare(
+          `SELECT * FROM papers WHERE is_community_shared = 1 ORDER BY created_at DESC LIMIT 40`
+        );
+    const { results = [] } = await stmt.all<StoragePaperRow>();
+    return new Response(
+      JSON.stringify({
+        configured: true,
+        papers: results.map(mapPaperRowToClient),
+      }),
+      {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': verifiedUser
+            ? 'private, max-age=60'
+            : 'public, max-age=120, s-maxage=300',
+        },
+      }
+    );
+  }
+
+  if (pathname === '/api/storage/papers' && method === 'POST') {
+    if (!env.DB) {
+      return jsonResponse(
+        { error: 'Cloudflare D1 binding DB is not configured yet.' },
+        503
+      );
+    }
+    const verifiedUser = await verifyFirebaseIdTokenEdge(
+      request.headers.get('Authorization'),
+      firebaseApiKey
+    );
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      return jsonResponse(
+        { error: 'Sign in with a verified account to save papers.' },
+        401
+      );
+    }
+    const body = await parseJsonBody<Record<string, unknown>>(request);
+    const paperId = sanitizeStorageKeySegment(String(body?.id || ''));
+    const title = String(body?.title || '').trim().slice(0, 120);
+    if (!title) {
+      return jsonResponse({ error: 'Paper title is required.' }, 400);
+    }
+    const now = new Date().toISOString();
+    const board = VALID_BOARD_SET.has(String(body?.board))
+      ? String(body?.board)
+      : 'Cambridge CAIE';
+    const pageCount = Math.max(1, Math.min(60, Number(body?.pageCount) || 1));
+    await env.DB.prepare(
+      `INSERT INTO papers (
+        id, owner_id, shared_by, title, board, subject, paper_code, session, level,
+        is_community_shared, total_marks, page_count, check_count, cover_r2_key,
+        mark_scheme_summary, mark_scheme_sources_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        is_community_shared = excluded.is_community_shared,
+        check_count = excluded.check_count,
+        mark_scheme_summary = excluded.mark_scheme_summary,
+        mark_scheme_sources_json = excluded.mark_scheme_sources_json,
+        updated_at = excluded.updated_at
+      WHERE papers.owner_id = excluded.owner_id`
+    )
+      .bind(
+        paperId,
+        verifiedUser.uid,
+        (verifiedUser.displayName || verifiedUser.email || 'MarkMate Member').slice(0, 60),
+        title,
+        board,
+        String(body?.subject || 'General').slice(0, 60),
+        String(body?.paperCode || 'PAPER').slice(0, 24),
+        String(body?.session || '2025').slice(0, 40),
+        String(body?.level || 'A-Level').slice(0, 30),
+        body?.isCommunityShared ? 1 : 0,
+        Math.max(1, Math.min(300, Number(body?.totalMarks) || 75)),
+        pageCount,
+        Math.max(0, Number(body?.checkCount) || 0),
+        typeof body?.coverR2Key === 'string' ? body.coverR2Key.slice(0, 200) : null,
+        typeof body?.markSchemeSummary === 'string'
+          ? body.markSchemeSummary.slice(0, 4000)
+          : null,
+        Array.isArray(body?.markSchemeSources)
+          ? JSON.stringify(body.markSchemeSources.slice(0, 10))
+          : null,
+        now,
+        now
+      )
+      .run();
+    return jsonResponse({ ok: true, id: paperId, updatedAt: now });
+  }
+
+  const pageRouteMatch = pathname.match(
+    /^\/api\/storage\/pages\/([a-zA-Z0-9_-]+)\/(\d+)$/
+  );
+  if (pageRouteMatch) {
+    const [, rawPaperId, rawPageNum] = pageRouteMatch;
+    const paperId = sanitizeStorageKeySegment(rawPaperId);
+    const pageNumber = Math.max(1, Math.min(60, Number(rawPageNum) || 1));
+    const variant =
+      url.searchParams.get('variant') === 'annotated' ? 'annotated' : 'original';
+
+    if (!env.PAPERS_BUCKET) {
+      return jsonResponse(
+        { error: 'Cloudflare R2 binding PAPERS_BUCKET is not configured yet.' },
+        503
+      );
+    }
+
+    const r2Key = buildR2PageObjectKey(paperId, pageNumber, variant);
+
+    if (method === 'GET') {
+      const obj = await env.PAPERS_BUCKET.get(r2Key);
+      if (!obj) {
+        return jsonResponse({ error: 'Page image not found in R2.' }, 404);
+      }
+      const bytes = await obj.arrayBuffer();
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': obj.httpMetadata?.contentType || 'image/jpeg',
+          'Cache-Control': 'public, max-age=86400, s-maxage=604800, immutable',
+        },
+      });
+    }
+
+    if (method === 'PUT') {
+      const verifiedUser = await verifyFirebaseIdTokenEdge(
+        request.headers.get('Authorization'),
+        firebaseApiKey
+      );
+      if (!verifiedUser || !verifiedUser.emailVerified) {
+        return jsonResponse(
+          { error: 'Sign in with a verified account to upload page images.' },
+          401
+        );
+      }
+      if (env.DB) {
+        const ownerRow = await env.DB.prepare(
+          `SELECT owner_id FROM papers WHERE id = ? LIMIT 1`
+        )
+          .bind(paperId)
+          .first<{ owner_id: string }>();
+        if (ownerRow && ownerRow.owner_id !== verifiedUser.uid) {
+          return jsonResponse({ error: 'Only the paper owner can overwrite pages.' }, 403);
+        }
+      }
+      const body = await parseJsonBody<{ dataUrl?: unknown }>(request);
+      const decoded =
+        typeof body?.dataUrl === 'string'
+          ? decodeDataUrlToBytes(body.dataUrl)
+          : null;
+      if (!decoded || decoded.bytes.byteLength > 2_000_000) {
+        return jsonResponse(
+          { error: 'Valid base64 PNG/JPEG/WebP image under 2MB is required.' },
+          400
+        );
+      }
+      await env.PAPERS_BUCKET.put(r2Key, decoded.bytes, {
+        httpMetadata: { contentType: decoded.contentType },
+      });
+      return jsonResponse({
+        ok: true,
+        r2Key,
+        url: `/api/storage/pages/${encodeURIComponent(paperId)}/${pageNumber}?variant=${variant}`,
+      });
+    }
   }
 
   if (pathname === '/api/payments/dodo/status' && method === 'GET') {

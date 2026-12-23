@@ -249,6 +249,9 @@ html.dark .bg-blue-700 {
 html.dark .focus-visible\:outline-blue-800:focus-visible {
   outline-color: #ffffff;
 }
+html.dark .fill-blue-800 {
+  fill: #ffffff;
+}
 
 /* Preserve clear grading semantics (emerald awarded / red deducted / amber priority) */
 html.dark .text-emerald-700,

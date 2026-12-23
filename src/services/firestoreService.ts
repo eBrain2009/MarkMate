@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -39,6 +40,26 @@ import {
 
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
+}
+
+const PAPER_PAGES_CACHE = new Map<
+  string,
+  { expiresAt: number; versionKey: string; pages: PaperPage[] }
+>();
+const PAPER_ENGAGEMENT_CACHE = new Map<
+  string,
+  { expiresAt: number; engagement: PaperEngagement }
+>();
+const PAGES_CACHE_TTL_MS = 1000 * 60 * 15;
+const ENGAGEMENT_CACHE_TTL_MS = 1000 * 60 * 5;
+
+function isFirestoreQuotaError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    msg.includes('Quota limit exceeded') ||
+    msg.includes('Free daily read units') ||
+    msg.includes('resource-exhausted')
+  );
 }
 
 function getBillingWindow(): { start: string; end: string } {
@@ -194,17 +215,22 @@ async function fetchPaperPages(
   paperId: string,
   uid: string | null,
   ownerId: string | undefined,
-  isCommunityShared: boolean
+  isCommunityShared: boolean,
+  versionKey = 'v0'
 ): Promise<PaperPage[]> {
+  const cached = PAPER_PAGES_CACHE.get(paperId);
+  if (cached && cached.versionKey === versionKey && cached.expiresAt > Date.now()) {
+    return cached.pages;
+  }
   const path = `papers/${paperId}/pages`;
   try {
     const pagesCol = collection(db, 'papers', paperId, 'pages');
     const pagesQuery =
       uid && ownerId === uid
-        ? query(pagesCol, where('ownerId', '==', uid))
+        ? query(pagesCol, where('ownerId', '==', uid), limit(60))
         : isCommunityShared
-          ? query(pagesCol, where('isCommunityShared', '==', true))
-          : pagesCol;
+          ? query(pagesCol, where('isCommunityShared', '==', true), limit(60))
+          : query(pagesCol, limit(60));
     const snap = await getDocs(pagesQuery);
     const pages: PaperPage[] = snap.docs.map((docSnap) => {
       const d = docSnap.data();
@@ -231,8 +257,18 @@ async function fetchPaperPages(
           typeof d.lastCheckedAt === 'string' ? d.lastCheckedAt : undefined,
       };
     });
-    return pages.sort((a, b) => a.pageNumber - b.pageNumber);
+    const sorted = pages.sort((a, b) => a.pageNumber - b.pageNumber);
+    PAPER_PAGES_CACHE.set(paperId, {
+      expiresAt: Date.now() + PAGES_CACHE_TTL_MS,
+      versionKey,
+      pages: sorted,
+    });
+    return sorted;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      if (cached) return cached.pages;
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -243,22 +279,26 @@ async function fetchPaperEngagement(
   ownerId: string | undefined,
   isCommunityShared: boolean
 ): Promise<PaperEngagement> {
+  const cached = PAPER_ENGAGEMENT_CACHE.get(paperId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.engagement;
+  }
   try {
     const likesCol = collection(db, 'papers', paperId, 'likes');
     const commentsCol = collection(db, 'papers', paperId, 'comments');
 
     const likesQuery =
       uid && ownerId === uid
-        ? query(likesCol, where('paperOwnerId', '==', uid))
+        ? query(likesCol, where('paperOwnerId', '==', uid), limit(100))
         : isCommunityShared
-          ? query(likesCol, where('isCommunityShared', '==', true))
+          ? query(likesCol, where('isCommunityShared', '==', true), limit(100))
           : null;
 
     const commentsQuery =
       uid && ownerId === uid
-        ? query(commentsCol, where('paperOwnerId', '==', uid))
+        ? query(commentsCol, where('paperOwnerId', '==', uid), limit(100))
         : isCommunityShared
-          ? query(commentsCol, where('isCommunityShared', '==', true))
+          ? query(commentsCol, where('isCommunityShared', '==', true), limit(100))
           : null;
 
     if (!likesQuery || !commentsQuery) {
@@ -274,13 +314,18 @@ async function fetchPaperEngagement(
       uid && likesSnap.docs.some((docSnap) => docSnap.id === uid)
     );
 
-    return {
+    const engagement: PaperEngagement = {
       likeCount: likesSnap.size,
       likedByMe,
       commentCount: commentsSnap.size,
     };
+    PAPER_ENGAGEMENT_CACHE.set(paperId, {
+      expiresAt: Date.now() + ENGAGEMENT_CACHE_TTL_MS,
+      engagement,
+    });
+    return engagement;
   } catch {
-    return { likeCount: 0, likedByMe: false, commentCount: 0 };
+    return cached?.engagement ?? { likeCount: 0, likedByMe: false, commentCount: 0 };
   }
 }
 
@@ -290,10 +335,11 @@ export function subscribeFirestorePapers(
 ): Unsubscribe {
   const sharedQuery = query(
     collection(db, 'papers'),
-    where('isCommunityShared', '==', true)
+    where('isCommunityShared', '==', true),
+    limit(25)
   );
   const ownedQuery = uid
-    ? query(collection(db, 'papers'), where('ownerId', '==', uid))
+    ? query(collection(db, 'papers'), where('ownerId', '==', uid), limit(25))
     : null;
 
   const sharedMap = new Map<string, PastPaper>();
@@ -320,8 +366,11 @@ export function subscribeFirestorePapers(
         const docOwnerId =
           typeof d.ownerId === 'string' ? d.ownerId : undefined;
         const docShared = Boolean(d.isCommunityShared);
+        const versionKey = `${Number(d.checkCount) || 0}-${String(
+          (d.updatedAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? ''
+        )}`;
         const [pages, engagement] = await Promise.all([
-          fetchPaperPages(docSnap.id, uid, docOwnerId, docShared),
+          fetchPaperPages(docSnap.id, uid, docOwnerId, docShared, versionKey),
           fetchPaperEngagement(docSnap.id, uid, docOwnerId, docShared),
         ]);
         const createdAtRaw = d.createdAt as
@@ -374,6 +423,10 @@ export function subscribeFirestorePapers(
       void hydrateSnap(snap.docs, sharedMap);
     },
     (error) => {
+      if (isFirestoreQuotaError(error)) {
+        emitMerged();
+        return;
+      }
       handleFirestoreError(error, OperationType.LIST, 'papers');
     }
   );
@@ -386,6 +439,10 @@ export function subscribeFirestorePapers(
         void hydrateSnap(snap.docs, ownedMap);
       },
       (error) => {
+        if (isFirestoreQuotaError(error)) {
+          emitMerged();
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, 'papers');
       }
     );
@@ -1003,6 +1060,10 @@ export function subscribePublicProfile(
       });
     },
     (error) => {
+      if (isFirestoreQuotaError(error)) {
+        onChange(null);
+        return;
+      }
       handleFirestoreError(error, OperationType.GET, `publicProfiles/${uid}`);
     }
   );

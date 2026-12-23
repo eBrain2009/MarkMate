@@ -22,3 +22,20 @@ NVIDIA_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
 NVIDIA_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 NVIDIA_NIM_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+
+# Optional Cloudflare D1 (SQLite) + R2 (Object Storage) to replace Firestore read/write limits.
+# Setup commands:
+#   npx wrangler d1 create markmate-db
+#   npx wrangler r2 bucket create markmate-papers
+#   npx wrangler d1 execute markmate-db --remote --file=migrations/0001_cloudflare_d1.sql
+#
+# Then uncomment the bindings below and paste your database_id:
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "markmate-db"
+# database_id = "<paste-d1-database-id>"
+#
+# [[r2_buckets]]
+# binding = "PAPERS_BUCKET"
+# bucket_name = "markmate-papers"
+
