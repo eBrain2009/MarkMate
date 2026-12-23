@@ -2,12 +2,12 @@ import type { User } from 'firebase/auth';
 import {
   ArrowUpRight,
   ChevronDown,
+  Compass,
   Download,
   FileCheck2,
   FileDown,
   Lightbulb,
   Search,
-  Sparkles,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -529,8 +529,8 @@ export function HistoryAnalyticsView({
 
       {/* 4-Column KPI Strip (2x2 on Phone) */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <div className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-slate-500">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="text-xs font-medium text-slate-500">
             Average Accuracy
           </div>
           <div className="mt-2 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
@@ -545,8 +545,8 @@ export function HistoryAnalyticsView({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <div className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-slate-500">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="text-xs font-medium text-slate-500">
             Checks Recorded
           </div>
           <div className="mt-2 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
@@ -559,8 +559,8 @@ export function HistoryAnalyticsView({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <div className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-slate-500">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="text-xs font-medium text-slate-500">
             Score Trajectory
           </div>
           <div className="mt-2 flex items-baseline gap-1.5 sm:gap-2">
@@ -597,8 +597,8 @@ export function HistoryAnalyticsView({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-          <div className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-slate-500">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="text-xs font-medium text-slate-500">
             Best Performance
           </div>
           <div className="mt-2 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
@@ -614,7 +614,7 @@ export function HistoryAnalyticsView({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left 7 Cols: Trajectory + Mastery Breakdown */}
         <div className="space-y-6 lg:col-span-7">
-          <section className="rounded-xl border border-slate-200 bg-white p-6">
+          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="mb-4 flex items-baseline justify-between gap-4">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -635,7 +635,7 @@ export function HistoryAnalyticsView({
             />
           </section>
 
-          <section className="rounded-xl border border-slate-200 bg-white p-6">
+          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="mb-4 flex items-baseline justify-between gap-4">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -711,9 +711,9 @@ export function HistoryAnalyticsView({
 
         {/* Right 5 Cols: Smart Revision Coach + Deduction Hotspots */}
         <div className="space-y-6 lg:col-span-5">
-          <section className="rounded-xl border border-slate-200 bg-white p-6">
+          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="mb-4 flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-blue-800" aria-hidden="true" />
+              <Compass className="h-4 w-4 text-blue-800" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-slate-900">
                 Smart Revision Coach
               </h2>
@@ -738,7 +738,7 @@ export function HistoryAnalyticsView({
                   <li key={rec.id} className="py-3.5 first:pt-1 last:pb-1">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className={`text-[11px] font-semibold uppercase tracking-wider ${labelClass}`}>
+                        <div className={`text-xs font-semibold ${labelClass}`}>
                           {labelText}
                         </div>
                         <h3 className="mt-0.5 text-sm font-semibold text-slate-900">
@@ -765,7 +765,7 @@ export function HistoryAnalyticsView({
             </ul>
           </section>
 
-          <section className="rounded-xl border border-slate-200 bg-white p-6">
+          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="mb-4 flex items-baseline justify-between gap-4">
               <div className="flex items-center gap-2">
                 <Lightbulb className="h-4 w-4 text-amber-700" aria-hidden="true" />
@@ -813,7 +813,7 @@ export function HistoryAnalyticsView({
       </div>
 
       {/* High-Density Check History Ledger Table */}
-      <section className="rounded-xl border border-slate-200 bg-white">
+      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">

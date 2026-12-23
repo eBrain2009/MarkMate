@@ -90,10 +90,10 @@ service cloud.firestore {
         && data.priceUsdMonthly >= 0
         && data.priceUsdMonthly <= 20
         && data.checksLimit is int
-        && (data.checksLimit == 3 || data.checksLimit == 50)
+        && (data.checksLimit == 0 || data.checksLimit == 3 || data.checksLimit == 50 || data.checksLimit == 1000)
         && data.checksUsed is int
         && data.checksUsed >= 0
-        && data.checksUsed <= data.checksLimit
+        && (data.checksLimit == 0 ? data.checksUsed == 0 : data.checksUsed <= data.checksLimit)
         && data.billingCycleStart is string
         && data.billingCycleStart.size() <= 40
         && data.billingCycleEnd is string
@@ -520,7 +520,7 @@ service cloud.firestore {
         && isValidUserProfile(incoming(), userId)
         && incoming().planId == 'starter_free'
         && incoming().priceUsdMonthly == 0
-        && incoming().checksLimit == 3
+        && (incoming().checksLimit == 0 || incoming().checksLimit == 3)
         && incoming().checksUsed == 0
         && incoming().status == 'active'
         && incoming().createdAt == request.time
@@ -533,13 +533,14 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Consume exactly +1 paper check within allowance
+          // Action 1: Consume per-page Stable credits (+1..60 pages within allowance)
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['checksUsed', 'status', 'updatedAt'])
-            && incoming().checksUsed == existing().checksUsed + 1
+            && incoming().checksUsed > existing().checksUsed
+            && incoming().checksUsed <= existing().checksUsed + 60
             && incoming().checksUsed <= existing().checksLimit
           )
-          // Action 2: Activate $20/mo Pro plan after Dodo Checkout session
+          // Action 2: Activate $20/mo Pro plan (1,000 pages at $0.02/page) after Dodo Checkout session
           || (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'planId',
@@ -552,11 +553,11 @@ service cloud.firestore {
             ])
             && incoming().planId == 'pro_20'
             && incoming().priceUsdMonthly == 20
-            && incoming().checksLimit == 50
+            && (incoming().checksLimit == 1000 || incoming().checksLimit == 50)
             && 'dodoSessionId' in incoming()
             && incoming().dodoSessionId.size() >= 6
           )
-          // Action 3: Switch to Starter Preview
+          // Action 3: Switch to Starter Free
           || (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'planId',
@@ -568,7 +569,7 @@ service cloud.firestore {
             ])
             && incoming().planId == 'starter_free'
             && incoming().priceUsdMonthly == 0
-            && incoming().checksLimit == 3
+            && (incoming().checksLimit == 0 || incoming().checksLimit == 3)
           )
         );
 

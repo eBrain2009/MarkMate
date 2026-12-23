@@ -175,7 +175,7 @@ async function callNvidiaNimChat(params: {
       `NVIDIA NIM returned HTTP ${res.status}.`;
     const safe = classifySafeApiError(
       new Error(upstreamMsg),
-      'Preview mode request to NVIDIA NIM failed.'
+      'Preview mode request failed. Please try again.'
     );
     throw new NvidiaNimApiError(res.status >= 400 ? res.status : safe.status, safe.message);
   }

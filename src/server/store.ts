@@ -37,7 +37,7 @@ function createEmptySubscription(): SubscriptionState {
   );
   return {
     planId: 'starter_free',
-    planName: 'Starter Preview',
+    planName: 'Starter Free',
     priceUsdMonthly: 0,
     checksLimit: FREE_PREVIEW_LIMIT,
     checksUsed: 0,

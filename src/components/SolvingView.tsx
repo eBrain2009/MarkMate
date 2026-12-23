@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Eraser,
   FileDown,
   FilePlus2,
@@ -19,7 +20,6 @@ import {
   PenTool,
   Redo2,
   SlidersHorizontal,
-  Sparkles,
   Type,
   Undo2,
   Upload,
@@ -2426,7 +2426,7 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
               }}
               className="inline-flex items-center gap-1 rounded-lg bg-blue-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-900 whitespace-nowrap shrink-0"
             >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
               <span>AI Check</span>
             </button>
 
@@ -2568,7 +2568,7 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
               }}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-900 whitespace-nowrap shrink-0"
             >
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Save &amp; Check with AI</span>
             </button>
           </div>
@@ -2763,7 +2763,7 @@ export const SolvingView = forwardRef<SolvingViewHandle, SolvingViewProps>(
                 </>
               ) : (
                 <>
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Save &amp; Grade in Studio</span>
                 </>
               )}

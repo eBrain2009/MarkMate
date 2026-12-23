@@ -80,7 +80,7 @@ export async function ensureUserProfile(user: User): Promise<void> {
         email,
         displayName,
         planId: 'starter_free',
-        planName: 'Starter Preview',
+        planName: 'Starter Free',
         priceUsdMonthly: 0,
         checksLimit: FREE_PREVIEW_LIMIT,
         checksUsed: 0,
@@ -139,9 +139,12 @@ export function subscribeUserSubscription(
       const d = snap.data();
       latestProfile = {
         planId: d.planId === 'pro_20' ? 'pro_20' : 'starter_free',
-        planName: String(d.planName ?? 'Starter Preview'),
+        planName: String(d.planName ?? 'Starter Free'),
         priceUsdMonthly: Number(d.priceUsdMonthly) || 0,
-        checksLimit: Number(d.checksLimit) || FREE_PREVIEW_LIMIT,
+        checksLimit:
+          typeof d.checksLimit === 'number' && Number.isFinite(d.checksLimit)
+            ? d.checksLimit
+            : FREE_PREVIEW_LIMIT,
         checksUsed: Number(d.checksUsed) || 0,
         billingCycleStart: String(d.billingCycleStart ?? ''),
         billingCycleEnd: String(d.billingCycleEnd ?? ''),
@@ -554,15 +557,19 @@ export async function saveExaminerCheckToFirestore(params: {
   pageScoreTotal: number;
   markSchemeSummary: string;
   markSchemeSources: MarkingSchemeSource[];
+  chargePages?: number;
 }): Promise<PastPaper> {
   const { uid, subscription, paper, pageNumber } = params;
+  const chargePages = Math.max(0, Math.round(params.chargePages ?? 0));
   const checkedAt = new Date().toISOString();
   const entryId = sanitizeId(
     `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   );
-  const nextUsed = subscription.checksUsed + 1;
+  const nextUsed = subscription.checksUsed + chargePages;
   const nextStatus =
-    nextUsed >= subscription.checksLimit ? 'limit_reached' : 'active';
+    subscription.checksLimit > 0 && nextUsed >= subscription.checksLimit
+      ? 'limit_reached'
+      : 'active';
   const safeTotal = Math.max(0, Math.round(params.pageScoreTotal));
   const safeAwarded = Math.min(
     safeTotal,
@@ -607,11 +614,13 @@ export async function saveExaminerCheckToFirestore(params: {
       });
     }
 
-    metaBatch.update(doc(db, 'users', uid), {
-      checksUsed: nextUsed,
-      status: nextStatus,
-      updatedAt: serverTimestamp(),
-    });
+    if (chargePages > 0) {
+      metaBatch.update(doc(db, 'users', uid), {
+        checksUsed: nextUsed,
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+    }
 
     metaBatch.set(doc(db, 'users', uid, 'ledger', entryId), {
       id: entryId,
@@ -724,15 +733,19 @@ export async function saveFullPaperExaminerCheckToFirestore(params: {
   }>;
   markSchemeSummary: string;
   markSchemeSources: MarkingSchemeSource[];
+  chargePages?: number;
 }): Promise<PastPaper> {
   const { uid, subscription, paper } = params;
+  const chargePages = Math.max(0, Math.round(params.chargePages ?? 0));
   const checkedAt = new Date().toISOString();
   const entryId = sanitizeId(
     `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   );
-  const nextUsed = subscription.checksUsed + 1;
+  const nextUsed = subscription.checksUsed + chargePages;
   const nextStatus =
-    nextUsed >= subscription.checksLimit ? 'limit_reached' : 'active';
+    subscription.checksLimit > 0 && nextUsed >= subscription.checksLimit
+      ? 'limit_reached'
+      : 'active';
 
   const resultMap = new Map(
     params.checkedPages.map((p) => {
@@ -798,11 +811,13 @@ export async function saveFullPaperExaminerCheckToFirestore(params: {
       });
     }
 
-    metaBatch.update(doc(db, 'users', uid), {
-      checksUsed: nextUsed,
-      status: nextStatus,
-      updatedAt: serverTimestamp(),
-    });
+    if (chargePages > 0) {
+      metaBatch.update(doc(db, 'users', uid), {
+        checksUsed: nextUsed,
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+    }
 
     metaBatch.set(doc(db, 'users', uid, 'ledger', entryId), {
       id: entryId,
@@ -932,10 +947,10 @@ export async function switchToStarterInFirestore(
   try {
     await updateDoc(doc(db, 'users', uid), {
       planId: 'starter_free',
-      planName: 'Starter Preview',
+      planName: 'Starter Free',
       priceUsdMonthly: 0,
       checksLimit: FREE_PREVIEW_LIMIT,
-      status: checksUsed >= FREE_PREVIEW_LIMIT ? 'limit_reached' : 'active',
+      status: 'active',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

@@ -36,7 +36,7 @@ export function ThemeToggle({
         </span>
         <span
           className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${
-            isDark ? 'text-blue-400' : 'text-slate-500'
+            isDark ? 'text-white' : 'text-slate-500'
           }`}
         >
           {isDark ? 'On' : 'Off'}

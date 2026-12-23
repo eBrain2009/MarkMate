@@ -54,7 +54,7 @@ function createDefaultGuestSubscription(): SubscriptionState {
   );
   return {
     planId: 'starter_free',
-    planName: 'Starter Preview',
+    planName: 'Starter Free',
     priceUsdMonthly: 0,
     checksLimit: FREE_PREVIEW_LIMIT,
     checksUsed: 0,
@@ -70,7 +70,7 @@ const DEFAULT_DODO_STATUS: DodoStatus = {
   webhookConfigured: false,
   environment: 'test_mode',
   priceUsd: 20,
-  monthlyLimit: 50,
+  monthlyLimit: 1000,
 };
 
 export default function App() {
@@ -441,7 +441,7 @@ export default function App() {
           setPaymentNotice({
             tone: 'success',
             message:
-              'MarkMate Pro ($20/month · 50 checks) is now active via Dodo Payments.',
+              'MarkMate Pro ($20/month · 1,000 Stable pages at $0.02/page) is now active via Dodo Payments.',
           });
         } else {
           setPaymentNotice({
@@ -665,7 +665,7 @@ export default function App() {
     <div
       role="status"
       aria-live="polite"
-      className="w-full border-b border-slate-800 bg-slate-900 px-4 py-2 text-center text-xs sm:text-[13px] font-medium tracking-tight text-slate-100"
+      className="app-preview-banner sticky top-0 z-40 flex h-9 w-full items-center justify-center border-b border-slate-800 bg-slate-900 px-4 text-center text-xs font-medium tracking-tight text-slate-100"
     >
       Preview of MarkMate. Stable will be available soon.
     </div>
@@ -745,11 +745,11 @@ export default function App() {
 
         <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Workspace Header Bar */}
-        <header className="hidden lg:flex h-16 items-center justify-between gap-8 border-b border-slate-200 bg-white px-8">
+        <header className="hidden lg:flex lg:sticky lg:top-9 lg:z-20 h-16 items-center justify-between gap-8 border-b border-slate-200/90 bg-white/90 backdrop-blur-md px-8">
           <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
-            <span className="font-medium text-slate-900">Workspace</span>
-            <span aria-hidden="true">/</span>
-            <span className="truncate">{breadcrumbLabel}</span>
+            <span className="font-semibold text-slate-900">Workspace</span>
+            <span aria-hidden="true" className="text-slate-300">/</span>
+            <span className="truncate font-medium text-slate-600">{breadcrumbLabel}</span>
           </div>
 
           {showHeaderUploadButton && (
@@ -757,7 +757,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleOpenUploadPicker}
-                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg shadow-xs hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
               >
                 Open / Upload PDF
               </button>

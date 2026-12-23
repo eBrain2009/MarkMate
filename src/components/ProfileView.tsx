@@ -193,9 +193,9 @@ export function ProfileView({
       </div>
 
       {/* YouTube-style Channel Banner + Header Card */}
-      <div className="rounded-xl border border-slate-200 bg-white">
+      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div
-          className={`relative h-24 sm:h-32 w-full overflow-hidden rounded-t-[11px] bg-gradient-to-r ${activeTheme.bannerClass}`}
+          className={`relative h-24 sm:h-32 w-full overflow-hidden rounded-t-[15px] bg-gradient-to-r ${activeTheme.bannerClass}`}
           aria-hidden="true"
         >
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.14),transparent_55%)]" />

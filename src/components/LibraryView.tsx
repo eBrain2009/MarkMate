@@ -9,6 +9,7 @@ import {
 import { useMemo, useState } from 'react';
 import type { ExamBoard, PastPaper } from '../types';
 import { EXAM_BOARDS, filterPastPapers } from '../utils/papers';
+import { InkTick, InkUnderline, MessyNote } from './HandMarks';
 
 interface LibraryViewProps {
   papers: PastPaper[];
@@ -70,12 +71,20 @@ export function LibraryView({
   return (
     <section aria-labelledby="library-heading" className="space-y-6">
       <div>
-        <h1
-          id="library-heading"
-          className="font-display text-2xl font-bold tracking-tight text-slate-900 text-balance"
-        >
-          Shared Past Paper Library
-        </h1>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1
+            id="library-heading"
+            className="font-display text-2xl font-bold tracking-tight text-slate-900 text-balance"
+          >
+            Shared <InkUnderline tone="red">Past Paper</InkUnderline> Library
+          </h1>
+          <span className="inline-flex items-center gap-1">
+            <InkTick size={16} />
+            <MessyNote tone="green" rotate={-3} className="text-2xl">
+              all boards!
+            </MessyNote>
+          </span>
+        </div>
         <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
           Browse Cambridge CAIE, Edexcel, AQA, OCR, IB, and WJEC papers shared
           by students and tutors, or open any script to generate AI examiner
@@ -88,7 +97,7 @@ export function LibraryView({
         <div
           role="tablist"
           aria-label="Filter papers by exam board"
-          className="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
+          className="studio-toolbar-track flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70"
         >
           {boardTabs.map((board) => {
             const active = selectedBoard === board;
@@ -99,9 +108,9 @@ export function LibraryView({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSelectedBoard(board)}
-                className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 text-xs font-medium rounded-lg transition-all whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -238,11 +247,11 @@ export function LibraryView({
             return (
               <article
                 key={paper.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 sm:p-5 transition-colors hover:border-slate-300"
+                className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all hover:border-slate-300 hover:shadow-[0_8px_24px_-12px_rgba(15,23,42,0.14)]"
               >
                 <div className="flex items-start gap-3.5 sm:gap-4">
                   {/* Extracted Page Preview Thumbnail */}
-                  <div className="h-24 w-[68px] sm:h-28 sm:w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                  <div className="h-24 w-[68px] sm:h-28 sm:w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200/90 bg-slate-50 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.12)]">
                     {firstPage ? (
                       <img
                         src={

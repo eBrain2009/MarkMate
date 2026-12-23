@@ -111,7 +111,7 @@ export function getDodoStatus() {
     webhookConfigured: hasWebhookKey,
     environment: getDodoEnvironment(),
     priceUsd: 20,
-    monthlyLimit: 50,
+    monthlyLimit: 1000,
   };
 }
 

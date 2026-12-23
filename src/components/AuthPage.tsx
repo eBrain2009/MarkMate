@@ -13,6 +13,7 @@ import { auth, googleProvider } from '../firebase';
 import authEditorialDeskImg from '../assets/images/auth_editorial_desk_1796232702795.jpg';
 import { MarkMateLogo } from './MarkMateLogo';
 import { ThemeToggle } from './ThemeToggle';
+import { InkTick, InkUnderline, MessyNote } from './HandMarks';
 import type { ThemeMode } from '../utils/theme';
 
 interface AuthPageProps {
@@ -249,14 +250,22 @@ export function AuthPage({
             <div className="space-y-3.5">
               <div>
                 <h1 className="font-display text-xl font-bold tracking-tight text-slate-900 text-balance">
-                  {mode === 'signin'
-                    ? 'Sign in to MarkMate'
-                    : 'Create your account'}
+                  {mode === 'signin' ? (
+                    <>
+                      Sign in to{' '}
+                      <InkUnderline tone="red">MarkMate</InkUnderline>
+                    </>
+                  ) : (
+                    <>
+                      Create your{' '}
+                      <InkUnderline tone="green">account</InkUnderline>
+                    </>
+                  )}
                 </h1>
                 <p className="mt-1 text-xs text-slate-600">
                   {mode === 'signin'
-                    ? 'Shared past papers, AI mark schemes, and 50 checks/month.'
-                    : 'Start with 3 free checks or upgrade to $20/mo for 50 checks.'}
+                    ? 'Free Preview mode for all users. Paid Pro unlocks Stable ($0.02/page).'
+                    : 'Preview is free for all users. Pro is $20/mo for 1,000 Stable pages.'}
                 </p>
               </div>
 
@@ -463,7 +472,7 @@ export function AuthPage({
         </main>
 
         <footer className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-          <span>MarkMate · $20/mo Pro for 50 checks</span>
+          <span>MarkMate · Preview free · Stable $0.02/page</span>
           <span>Secured by Firebase &amp; Dodo Payments</span>
         </footer>
       </div>
@@ -488,6 +497,12 @@ export function AuthPage({
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/15 to-transparent" />
 
         <div className="absolute bottom-7 left-8 right-8 text-white">
+          <div className="mb-2 inline-flex items-center gap-1.5">
+            <InkTick size={22} />
+            <MessyNote tone="green" rotate={-3} className="text-3xl text-[#4ade80]">
+              marked properly!
+            </MessyNote>
+          </div>
           <p className="font-display text-lg font-semibold tracking-tight text-balance max-w-md">
             Examiner-grade feedback grounded in syllabus marking schemes.
           </p>

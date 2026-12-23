@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  COST_PER_PAGE_USD,
+  FREE_PREVIEW_LIMIT,
   PRO_PLAN_MONTHLY_LIMIT,
   PRO_PLAN_PRICE_USD,
   canRunPaperCheck,
   consumePaperCheck,
   formatCostPerCheck,
+  formatUsd,
+  getPageCostUsd,
   getRemainingChecks,
   getUsagePercent,
   switchSubscriptionPlan,
@@ -18,7 +22,7 @@ function makeBaseSub(overrides: Partial<SubscriptionState> = {}): SubscriptionSt
     planName: 'MarkMate Pro',
     priceUsdMonthly: PRO_PLAN_PRICE_USD,
     checksLimit: PRO_PLAN_MONTHLY_LIMIT,
-    checksUsed: 4,
+    checksUsed: 40,
     billingCycleStart: '2026-12-01T00:00:00.000Z',
     billingCycleEnd: '2027-01-01T00:00:00.000Z',
     status: 'active',
@@ -42,47 +46,72 @@ function makeEntry(n: number): CheckLedgerEntry {
   };
 }
 
-test('pro plan exposes $20/mo for 50 checks ($0.40/check)', () => {
+test('pro plan exposes $20/mo for 1,000 pages at $0.02/page', () => {
+  assert.equal(COST_PER_PAGE_USD, 0.02);
   assert.equal(PRO_PLAN_PRICE_USD, 20);
-  assert.equal(PRO_PLAN_MONTHLY_LIMIT, 50);
-  assert.equal(formatCostPerCheck(20, 50), '$0.40');
+  assert.equal(PRO_PLAN_MONTHLY_LIMIT, 1000);
+  assert.equal(FREE_PREVIEW_LIMIT, 0);
+  assert.equal(formatCostPerCheck(PRO_PLAN_PRICE_USD, PRO_PLAN_MONTHLY_LIMIT), '$0.02');
+  assert.equal(getPageCostUsd(28), 0.56);
+  assert.equal(formatUsd(getPageCostUsd(28)), '$0.56');
 });
 
 test('getRemainingChecks and getUsagePercent compute accurate bounded figures', () => {
-  const sub = makeBaseSub({ checksUsed: 12, checksLimit: 50 });
-  assert.equal(getRemainingChecks(sub), 38);
-  assert.equal(getUsagePercent(sub), 24);
+  const sub = makeBaseSub({ checksUsed: 250, checksLimit: 1000 });
+  assert.equal(getRemainingChecks(sub), 750);
+  assert.equal(getUsagePercent(sub), 25);
 
-  const over = makeBaseSub({ checksUsed: 55, checksLimit: 50 });
+  const over = makeBaseSub({ checksUsed: 1050, checksLimit: 1000 });
   assert.equal(getRemainingChecks(over), 0);
   assert.equal(getUsagePercent(over), 100);
+
+  const free = makeBaseSub({ planId: 'starter_free', checksUsed: 0, checksLimit: 0 });
+  assert.equal(getRemainingChecks(free), 0);
+  assert.equal(getUsagePercent(free), 0);
 });
 
-test('canRunPaperCheck blocks when monthly 50-check cap is reached', () => {
-  assert.equal(canRunPaperCheck(makeBaseSub({ checksUsed: 49 })).allowed, true);
-  const blocked = canRunPaperCheck(makeBaseSub({ checksUsed: 50 }));
-  assert.equal(blocked.allowed, false);
-  assert.match(blocked.reason ?? '', /50\/50/);
+test('Preview mode is free for all users and Stable mode requires a paid plan and credits', () => {
+  const freeSub = makeBaseSub({
+    planId: 'starter_free',
+    planName: 'Starter Free',
+    priceUsdMonthly: 0,
+    checksLimit: 0,
+    checksUsed: 0,
+  });
+
+  const previewFree = canRunPaperCheck(freeSub, { mode: 'preview', pageCount: 28 });
+  assert.equal(previewFree.allowed, true);
+  assert.equal(previewFree.costUsd, 0);
+
+  const stableFree = canRunPaperCheck(freeSub, { mode: 'full', pageCount: 1 });
+  assert.equal(stableFree.allowed, false);
+  assert.match(stableFree.reason ?? '', /Only paid users/i);
+
+  const almostEmptyPro = makeBaseSub({ checksUsed: 995, checksLimit: 1000 });
+  assert.equal(canRunPaperCheck(almostEmptyPro, { mode: 'full', pageCount: 5 }).allowed, true);
+  const tooMany = canRunPaperCheck(almostEmptyPro, { mode: 'full', pageCount: 6 });
+  assert.equal(tooMany.allowed, false);
+  assert.match(tooMany.reason ?? '', /\$0\.12/);
 });
 
-test('consumePaperCheck increments checksUsed, updates status at cap, and prepends ledger', () => {
-  const almostFull = makeBaseSub({ checksUsed: 49, checksLimit: 50 });
-  const updated = consumePaperCheck(almostFull, makeEntry(50));
-  assert.equal(updated.checksUsed, 50);
+test('consumePaperCheck deducts exact page count at $0.02/page', () => {
+  const almostFull = makeBaseSub({ checksUsed: 990, checksLimit: 1000 });
+  const updated = consumePaperCheck(almostFull, makeEntry(1), 10);
+  assert.equal(updated.checksUsed, 1000);
   assert.equal(updated.status, 'limit_reached');
   assert.equal(updated.ledger.length, 1);
-  assert.throws(() => consumePaperCheck(updated, makeEntry(51)));
+  assert.throws(() => consumePaperCheck(updated, makeEntry(2), 1));
 });
 
-test('switchSubscriptionPlan toggles between $20 Pro (50 checks) and Free Preview (3 checks)', () => {
-  const pro = makeBaseSub({ checksUsed: 4 });
+test('switchSubscriptionPlan toggles between $20 Pro (1,000 pages) and Starter Free (0 Stable credits)', () => {
+  const pro = makeBaseSub({ checksUsed: 40 });
   const free = switchSubscriptionPlan(pro, 'starter_free');
-  assert.equal(free.checksLimit, 3);
+  assert.equal(free.checksLimit, 0);
   assert.equal(free.priceUsdMonthly, 0);
-  assert.equal(free.status, 'limit_reached');
+  assert.equal(free.status, 'active');
 
   const upgraded = switchSubscriptionPlan(free, 'pro_20');
-  assert.equal(upgraded.checksLimit, 50);
+  assert.equal(upgraded.checksLimit, 1000);
   assert.equal(upgraded.priceUsdMonthly, 20);
   assert.equal(upgraded.status, 'active');
 });

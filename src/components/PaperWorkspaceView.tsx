@@ -1,14 +1,15 @@
 import type { User } from 'firebase/auth';
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Check,
+  ClipboardCheck,
   FileText,
   FolderOpen,
   Loader2,
   LogIn,
-  PenTool,
   SlidersHorizontal,
-  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -46,15 +47,16 @@ import {
   type PageGuidePattern,
   type SolvePageItem,
 } from '../utils/solvingEditor';
+import { ReadWriteDocView } from './ReadWriteDocView';
 import {
   getImageDimensions,
-  SolvingView,
   type EmbeddedSolvePaperInput,
   type SolvingViewHandle,
 } from './SolvingView';
 import { StudioView } from './StudioView';
 
 export type WorkspacePaperMode = 'solve' | 'check';
+type StudioScreenMode = 'hub' | WorkspacePaperMode;
 
 interface PaperWorkspaceViewProps {
   user: User | null;
@@ -104,7 +106,7 @@ export function PaperWorkspaceView({
   const [showPicker, setShowPicker] = useState<boolean>(
     defaultShowPicker || !selectedPaper
   );
-  const [mode, setMode] = useState<WorkspacePaperMode>(initialMode);
+  const [screenMode, setScreenMode] = useState<StudioScreenMode>('hub');
   const [localDraft, setLocalDraft] = useState<PastPaper | null>(null);
   const [solvePaperData, setSolvePaperData] =
     useState<EmbeddedSolvePaperInput | null>(null);
@@ -126,6 +128,7 @@ export function PaperWorkspaceView({
   const solvingRef = useRef<SolvingViewHandle | null>(null);
   const prevOpenPaperNonceRef = useRef<number>(openPaperNonce);
   const prevOpenPickerNonceRef = useRef<number>(openPickerNonce);
+  const prevFocusCommentsNonceRef = useRef<number>(focusCommentsNonce);
 
   const activePaper: PastPaper | null = localDraft ?? selectedPaper;
 
@@ -138,7 +141,7 @@ export function PaperWorkspaceView({
     [currentProfile?.displayName, user]
   );
 
-  // Sync external Library/Profile paper open requests
+  // Sync external Library/Profile paper open requests — land on the 2-card hub
   useEffect(() => {
     if (openPaperNonce === prevOpenPaperNonceRef.current) return;
     prevOpenPaperNonceRef.current = openPaperNonce;
@@ -149,8 +152,21 @@ export function PaperWorkspaceView({
     setShowDetails(false);
     setWorkspaceError(null);
     setWorkspaceNotice(null);
-    setMode(initialMode);
-  }, [openPaperNonce, initialMode]);
+    setScreenMode(
+      focusCommentsNonce !== prevFocusCommentsNonceRef.current ? 'check' : 'hub'
+    );
+    prevFocusCommentsNonceRef.current = focusCommentsNonce;
+  }, [openPaperNonce, focusCommentsNonce, initialMode]);
+
+  // Direct comment link from Library opens AI Check directly
+  useEffect(() => {
+    if (focusCommentsNonce === prevFocusCommentsNonceRef.current) return;
+    prevFocusCommentsNonceRef.current = focusCommentsNonce;
+    if (activePaper) {
+      setShowPicker(false);
+      setScreenMode('check');
+    }
+  }, [focusCommentsNonce, activePaper]);
 
   // Sync external Upload / Open New Paper requests
   useEffect(() => {
@@ -200,9 +216,9 @@ export function PaperWorkspaceView({
     []
   );
 
-  // Keep solvePaperData ready whenever activePaper opens in Solve & Write
+  // Keep solvePaperData ready whenever activePaper opens in Read & Write
   useEffect(() => {
-    if (showPicker || mode !== 'solve' || !activePaper) return;
+    if (showPicker || screenMode !== 'solve' || !activePaper) return;
     if (
       solvePaperData &&
       solvePaperData.paperKey.startsWith(`${activePaper.id}::`)
@@ -228,7 +244,7 @@ export function PaperWorkspaceView({
     return () => {
       cancelled = true;
     };
-  }, [showPicker, mode, activePaper, solvePaperData, buildEmbeddedSolveData]);
+  }, [showPicker, screenMode, activePaper, solvePaperData, buildEmbeddedSolveData]);
 
   async function handlePdfFile(file: File) {
     if (
@@ -308,7 +324,7 @@ export function PaperWorkspaceView({
       setHasUnsavedSolveEdits(false);
       setShowPicker(false);
       setShowDetails(false);
-      setMode('solve');
+      setScreenMode('hub');
       if (capNotice) setWorkspaceNotice(capNotice);
     } catch (err) {
       setWorkspaceError(
@@ -381,7 +397,7 @@ export function PaperWorkspaceView({
     setHasUnsavedSolveEdits(false);
     setShowPicker(false);
     setShowDetails(false);
-    setMode('solve');
+    setScreenMode('hub');
   }
 
   function handleOpenExistingFromPicker(paper: PastPaper) {
@@ -393,10 +409,7 @@ export function PaperWorkspaceView({
     onSelectLibraryPaper(paper.id);
     setShowPicker(false);
     setShowDetails(false);
-    const hasChecks = paper.pages.some(
-      (p) => p.annotations.length > 0 || p.criteria.length > 0
-    );
-    setMode(hasChecks ? 'check' : 'solve');
+    setScreenMode('hub');
   }
 
   async function flattenCurrentSolveWorkIntoDraft(): Promise<PastPaper | null> {
@@ -441,12 +454,37 @@ export function PaperWorkspaceView({
     return nextDraft;
   }
 
-  async function handleSwitchMode(nextMode: WorkspacePaperMode) {
-    if (nextMode === mode || !activePaper) return;
+  async function handleBackToHub() {
+    if (!activePaper) return;
     setWorkspaceError(null);
 
-    if (mode === 'solve' && nextMode === 'check') {
+    if (screenMode === 'solve') {
+      solvingRef.current?.commitTextEditor();
       if (solvingRef.current?.hasUnsavedEdits()) {
+        setPreparingMode(true);
+        try {
+          await flattenCurrentSolveWorkIntoDraft();
+        } catch (err) {
+          setWorkspaceError(
+            err instanceof Error
+              ? err.message
+              : 'Could not save your page edits before returning.'
+          );
+          return;
+        } finally {
+          setPreparingMode(false);
+        }
+      }
+    }
+    setScreenMode('hub');
+  }
+
+  async function handleSwitchMode(nextMode: WorkspacePaperMode) {
+    if (nextMode === screenMode || !activePaper) return;
+    setWorkspaceError(null);
+
+    if (nextMode === 'check') {
+      if (screenMode === 'solve' && solvingRef.current?.hasUnsavedEdits()) {
         setPreparingMode(true);
         try {
           await flattenCurrentSolveWorkIntoDraft();
@@ -456,17 +494,24 @@ export function PaperWorkspaceView({
               ? err.message
               : 'Could not prepare written pages for AI checking.'
           );
-          setPreparingMode(false);
           return;
         } finally {
           setPreparingMode(false);
         }
       }
-      setMode('check');
+      setScreenMode('check');
       return;
     }
 
-    // Switching from AI Check -> Solve & Write
+    // Switching to Read & Write
+    if (
+      solvePaperData &&
+      solvePaperData.paperKey.startsWith(`${activePaper.id}::`)
+    ) {
+      setScreenMode('solve');
+      return;
+    }
+
     setPreparingMode(true);
     try {
       const built = await buildEmbeddedSolveData(
@@ -475,7 +520,7 @@ export function PaperWorkspaceView({
       );
       setSolvePaperData(built);
       setHasUnsavedSolveEdits(false);
-      setMode('solve');
+      setScreenMode('solve');
     } catch (err) {
       setWorkspaceError(
         err instanceof Error
@@ -498,7 +543,7 @@ export function PaperWorkspaceView({
     setSavingToLibrary(true);
     try {
       let sourcePaper = activePaper;
-      if (mode === 'solve' && solvingRef.current?.hasUnsavedEdits()) {
+      if (screenMode === 'solve' && solvingRef.current?.hasUnsavedEdits()) {
         const drafted = await flattenCurrentSolveWorkIntoDraft();
         if (drafted) sourcePaper = drafted;
       }
@@ -589,8 +634,8 @@ export function PaperWorkspaceView({
                 Paper Studio
               </h1>
               <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-                Open any PDF past paper or blank sheet, solve directly on the
-                page, and run AI Examiner checks — all in one workspace.
+                Open any PDF past paper or blank sheet, then choose Read &amp;
+                Write or AI Check.
               </p>
             </div>
 
@@ -616,7 +661,7 @@ export function PaperWorkspaceView({
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
             {/* Primary PDF Dropzone + Instant Blank Sheets */}
-            <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5">
+            <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 space-y-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div
                 onDragOver={(e: DragEvent<HTMLDivElement>) => {
                   e.preventDefault();
@@ -638,19 +683,21 @@ export function PaperWorkspaceView({
                     if (!loadingPdf) fileInputRef.current?.click();
                   }
                 }}
-                className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-10 sm:px-6 sm:py-14 text-center transition-colors ${
+                className={`group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-10 sm:px-6 sm:py-14 text-center transition-all ${
                   isDragOver
-                    ? 'border-blue-800 bg-blue-50/60'
-                    : 'border-slate-300 bg-slate-50 hover:border-blue-800 hover:bg-slate-100/70'
+                    ? 'border-blue-700 bg-blue-50/70'
+                    : 'border-slate-300 bg-slate-50/80 hover:border-blue-700 hover:bg-blue-50/30 hover:shadow-[0_6px_24px_-12px_rgba(29,78,216,0.18)]'
                 }`}
               >
                 {loadingPdf ? (
                   <>
-                    <Loader2
-                      className="h-9 w-9 animate-spin text-blue-800"
-                      aria-hidden="true"
-                    />
-                    <p className="mt-3 font-display text-sm font-semibold text-slate-900">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-800">
+                      <Loader2
+                        className="h-6 w-6 animate-spin"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <p className="mt-3.5 font-display text-sm font-semibold text-slate-900">
                       Opening PDF in Paper Studio...
                     </p>
                     {loadProgress && (
@@ -661,17 +708,16 @@ export function PaperWorkspaceView({
                   </>
                 ) : (
                   <>
-                    <Upload
-                      className="h-9 w-9 text-blue-800"
-                      aria-hidden="true"
-                    />
-                    <p className="mt-3 font-display text-base font-semibold text-slate-900">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-800 ring-1 ring-blue-100 transition-transform duration-150 group-hover:-translate-y-0.5">
+                      <Upload className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <p className="mt-4 font-display text-base font-semibold tracking-tight text-slate-900">
                       Drop a PDF past paper here or click to browse
                     </p>
-                    <p className="mt-1.5 text-xs text-slate-500 max-w-md">
-                      Opens instantly (up to {MAX_PDF_PAGES} pages) — solve with
-                      pen, highlighter, or transparent text boxes, or switch to
-                      AI Check &amp; Marks anytime.
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-500 max-w-md">
+                      Opens instantly (up to {MAX_PDF_PAGES} pages) — choose
+                      Read &amp; Write for continuous scrolling or AI Check for
+                      mark-scheme grading.
                     </p>
                   </>
                 )}
@@ -720,7 +766,7 @@ export function PaperWorkspaceView({
             </div>
 
             {/* Right: Open an Existing Paper from Library */}
-            <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
+            <div className="lg:col-span-5 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-sm font-semibold text-slate-900">
                   Open from Library
@@ -779,51 +825,65 @@ export function PaperWorkspaceView({
           </div>
         </section>
       ) : (
-        /* VIEW 2: Active Single-Page Paper Studio (Unified Header + Solve & Write / AI Check & Marks) */
+        /* VIEW 2: Active Paper — Hub (Two Cards) | Read & Write | AI Check */
         <>
-          <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 sm:px-5 sm:py-3">
-            <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
-              {/* Left: Title + Quiet Metadata + Optional Details Button */}
+          <div className="rounded-2xl border border-slate-200/90 bg-white px-4 py-3 sm:px-5 sm:py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+              {/* Left: Optional back to Modes (when inside AI Check) + Title + Quiet Metadata */}
               <div className="min-w-0 flex-1">
-                {isLocalDraftPaperId(activePaper.id) ? (
-                  <div className="flex items-center gap-2">
-                    <label htmlFor="studio-paper-title" className="sr-only">
-                      Paper title
-                    </label>
-                    <input
-                      id="studio-paper-title"
-                      type="text"
-                      value={activePaper.title}
-                      onChange={(e) =>
-                        updateDraftField('title', e.target.value)
-                      }
-                      className="w-full max-w-md rounded-md border border-transparent bg-transparent px-1.5 py-0.5 font-display text-lg font-bold tracking-tight text-slate-900 hover:border-slate-200 focus:border-blue-800 focus:bg-slate-50 focus:outline-none"
-                    />
-                  </div>
-                ) : (
-                  <h1 className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 truncate">
-                    {activePaper.title}
-                  </h1>
-                )}
+                <div className="flex items-center gap-2.5">
+                  {screenMode === 'check' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleBackToHub()}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors shrink-0"
+                      title="Back to Read & Write / AI Check"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">Modes</span>
+                    </button>
+                  )}
 
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                  {isLocalDraftPaperId(activePaper.id) ? (
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <label htmlFor="studio-paper-title" className="sr-only">
+                        Paper title
+                      </label>
+                      <input
+                        id="studio-paper-title"
+                        type="text"
+                        value={activePaper.title}
+                        onChange={(e) =>
+                          updateDraftField('title', e.target.value)
+                        }
+                        className="-ml-1.5 w-full max-w-md rounded-lg border-0 bg-transparent px-1.5 py-0.5 font-display text-lg sm:text-[21px] font-bold tracking-[-0.02em] text-slate-900 ring-1 ring-transparent hover:ring-slate-300/70 focus:ring-blue-700 focus:bg-slate-50/70 focus:outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <h1 className="font-display text-lg sm:text-[21px] font-bold tracking-[-0.02em] text-slate-900 truncate leading-snug">
+                      {activePaper.title}
+                    </h1>
+                  )}
+                </div>
+
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
                   <span className="font-medium text-slate-700">
                     {activePaper.board}
                   </span>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
                   <span className="font-mono text-slate-700">
                     {activePaper.paperCode}
                   </span>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
                   <span>{activePaper.session}</span>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
                   <span className="font-mono tabular-nums">
                     {activePaper.pages.length}{' '}
                     {activePaper.pages.length === 1 ? 'page' : 'pages'}
                   </span>
                   {isLocalDraftPaperId(activePaper.id) && (
                     <>
-                      <span aria-hidden="true">·</span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
                       <button
                         type="button"
                         onClick={() => setShowDetails((s) => !s)}
@@ -842,56 +902,50 @@ export function PaperWorkspaceView({
                 </div>
               </div>
 
-              {/* Center: Clear 2-Step Mode Switch (Solve & Write | AI Check & Marks) */}
-              <div
-                role="tablist"
-                aria-label="Paper workspace mode"
-                className="grid grid-cols-2 w-full xl:inline-flex xl:w-auto items-center gap-1 rounded-lg bg-slate-100 p-1 shrink-0"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'solve'}
-                  disabled={preparingMode}
-                  onClick={() => void handleSwitchMode('solve')}
-                  className={`inline-flex min-h-[38px] xl:min-h-0 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    mode === 'solve'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+              {/* Center: Mode Switch only shown inside AI Check (Read & Write has its own clean Google Docs bar) */}
+              {screenMode === 'check' && (
+                <div
+                  role="tablist"
+                  aria-label="Paper workspace mode"
+                  className="studio-toolbar-track grid grid-cols-2 w-full xl:inline-flex xl:w-auto items-center gap-1 rounded-xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70 shrink-0"
                 >
-                  <PenTool className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Solve &amp; Write</span>
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={false}
+                    disabled={preparingMode}
+                    onClick={() => void handleSwitchMode('solve')}
+                    className="inline-flex min-h-[38px] xl:min-h-[32px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap shrink-0"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Read &amp; Write</span>
+                  </button>
 
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'check'}
-                  disabled={preparingMode}
-                  onClick={() => void handleSwitchMode('check')}
-                  className={`inline-flex min-h-[38px] xl:min-h-0 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    mode === 'check'
-                      ? 'bg-white text-blue-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>AI Check &amp; Marks</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={true}
+                    disabled={preparingMode}
+                    onClick={() => void handleSwitchMode('check')}
+                    className="inline-flex min-h-[38px] xl:min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-blue-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)] transition-all whitespace-nowrap shrink-0"
+                  >
+                    <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>AI Check</span>
+                  </button>
+                </div>
+              )}
 
               {/* Right: Open New PDF + Save to Library */}
-              <div className="flex flex-wrap items-center justify-between xl:justify-end gap-2 shrink-0">
+              <div className="flex flex-wrap items-center justify-between xl:justify-end gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
-                    if (mode === 'solve') {
+                    if (screenMode === 'solve') {
                       solvingRef.current?.commitTextEditor();
                     }
                     setShowPicker(true);
                   }}
-                  className="inline-flex min-h-[36px] xl:min-h-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[36px] xl:min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap shrink-0"
                 >
                   <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Open / New PDF</span>
@@ -902,7 +956,7 @@ export function PaperWorkspaceView({
                     type="button"
                     disabled={savingToLibrary}
                     onClick={() => void persistPaperToLibrary()}
-                    className="inline-flex min-h-[36px] xl:min-h-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[36px] xl:min-h-[34px] items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     {savingToLibrary ? (
                       <Loader2
@@ -917,7 +971,7 @@ export function PaperWorkspaceView({
                     </span>
                   </button>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-emerald-700 whitespace-nowrap shrink-0">
+                  <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-emerald-700 whitespace-nowrap shrink-0">
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>In Library</span>
                   </span>
@@ -1089,7 +1143,7 @@ export function PaperWorkspaceView({
           )}
 
           {preparingMode ? (
-            <div className="flex min-h-[420px] flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-center">
+            <div className="flex min-h-[420px] flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-8 text-center">
               <Loader2
                 className="h-7 w-7 animate-spin text-blue-800"
                 aria-hidden="true"
@@ -1098,23 +1152,99 @@ export function PaperWorkspaceView({
                 Preparing paper workspace...
               </p>
             </div>
-          ) : mode === 'solve' ? (
+          ) : screenMode === 'hub' ? (
+            <section
+              aria-label="Choose how to open this past paper"
+              className="mx-auto max-w-4xl py-6 sm:py-12"
+            >
+              <div className="text-center mb-8">
+                <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+                  Choose how to work on this paper
+                </h2>
+                <p className="mt-2 text-sm text-slate-500">
+                  Open the full document for reading and writing, or run mark-scheme AI checking.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                {/* Card 1: Read & Write */}
+                <button
+                  type="button"
+                  data-testid="studio-mode-readwrite"
+                  onClick={() => void handleSwitchMode('solve')}
+                  className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-7 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:-translate-y-0.5 hover:border-blue-700/60 hover:shadow-[0_14px_32px_-16px_rgba(29,78,216,0.22)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
+                >
+                  <div>
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-800 ring-1 ring-blue-100">
+                      <BookOpen className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <h3 className="mt-5 font-display text-xl font-bold tracking-tight text-slate-900">
+                      Read &amp; Write
+                    </h3>
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                      Scroll through the entire past paper smoothly with a clean,
+                      Google Docs-style editing bar for pen, highlighter, and
+                      typed notes.
+                    </p>
+                  </div>
+
+                  <div className="mt-7 flex items-center justify-between border-t border-slate-100 pt-4 text-xs">
+                    <span className="text-slate-500">
+                      Full scroll · Simple toolbar · PDF export
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-blue-800 transition-transform group-hover:translate-x-0.5 whitespace-nowrap">
+                      <span>Open</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  </div>
+                </button>
+
+                {/* Card 2: AI Check */}
+                <button
+                  type="button"
+                  data-testid="studio-mode-aicheck"
+                  onClick={() => void handleSwitchMode('check')}
+                  className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-7 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:-translate-y-0.5 hover:border-emerald-700/60 hover:shadow-[0_14px_32px_-16px_rgba(5,150,105,0.2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                >
+                  <div>
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800 ring-1 ring-emerald-100">
+                      <ClipboardCheck className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <h3 className="mt-5 font-display text-xl font-bold tracking-tight text-slate-900">
+                      AI Check
+                    </h3>
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                      Grade your answers against official mark schemes with
+                      red-ink annotations, question-by-question marks, and
+                      examiner feedback.
+                    </p>
+                  </div>
+
+                  <div className="mt-7 flex items-center justify-between border-t border-slate-100 pt-4 text-xs">
+                    <span className="text-slate-500">
+                      {activePaper.pages.some(
+                        (p) => p.annotations.length > 0 || p.criteria.length > 0
+                      )
+                        ? 'Saved marks available'
+                        : 'Mark-scheme check · Question scores'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 transition-transform group-hover:translate-x-0.5 whitespace-nowrap">
+                      <span>Open</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  </div>
+                </button>
+              </div>
+            </section>
+          ) : screenMode === 'solve' ? (
             solvePaperData ? (
-              <SolvingView
+              <ReadWriteDocView
                 ref={solvingRef}
-                user={user}
-                defaultAuthorName={currentProfile?.displayName}
-                papers={papers}
-                embeddedPaper={solvePaperData}
-                onTitleChange={(t) => updateDraftField('title', t)}
+                paper={solvePaperData}
+                defaultAuthorName={defaultAuthor}
+                onBackToModes={() => void handleBackToHub()}
                 onSwitchToAiCheck={() => void handleSwitchMode('check')}
                 onHasEditsChange={setHasUnsavedSolveEdits}
-                onPaperSavedForStudio={(saved) => {
-                  setLocalDraft(null);
-                  onPaperCreated(saved);
-                  setMode('check');
-                }}
-                onRequireAuth={onRequireAuth}
               />
             ) : null
           ) : (

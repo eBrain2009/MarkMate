@@ -10,7 +10,13 @@ import {
 } from 'lucide-react';
 import type { SubscriptionState } from '../types';
 import type { ThemeMode } from '../utils/theme';
-import { getRemainingChecks, getUsagePercent } from '../utils/quota';
+import {
+  formatUsd,
+  getPageCostUsd,
+  getRemainingChecks,
+  getUsagePercent,
+  isPaidPlan,
+} from '../utils/quota';
 import { MarkMateLogo } from './MarkMateLogo';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -58,7 +64,8 @@ export function Sidebar({
 }: SidebarProps) {
   const remaining = getRemainingChecks(subscription);
   const usagePct = getUsagePercent(subscription);
-  const isAtCap = remaining === 0;
+  const paidUser = isPaidPlan(subscription);
+  const isAtCap = paidUser && remaining === 0;
   const userLabel =
     user?.displayName || user?.email?.split('@')[0] || 'Guest Preview';
 
@@ -75,19 +82,19 @@ export function Sidebar({
       {/* Desktop Sidebar */}
       <aside
         aria-label="Workspace navigation"
-        className="hidden lg:flex lg:sticky lg:top-0 lg:h-dvh lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between lg:overflow-y-auto border-r border-slate-200 bg-white"
+        className="hidden lg:flex lg:sticky lg:top-9 lg:h-[calc(100dvh-2.25rem)] lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between lg:overflow-y-auto subtle-scrollbar border-r border-slate-200/90 bg-white"
       >
-        <div className="px-5 py-6">
+        <div className="px-4 py-5">
           <button
             type="button"
             onClick={() => onSelectTab('library')}
-            className="text-left rounded focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-800"
+            className="px-1 text-left rounded focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-800"
           >
-            <MarkMateLogo size={28} wordmarkClassName="text-xl" />
+            <MarkMateLogo size={26} wordmarkClassName="text-[19px]" />
           </button>
 
           <nav
-            className="mt-8 flex flex-col gap-1.5"
+            className="mt-7 flex flex-col gap-1"
             aria-label="Primary sections"
           >
             {NAV_ITEMS.map((item) => {
@@ -101,7 +108,7 @@ export function Sidebar({
                   aria-current={isActive ? 'page' : undefined}
                   className={`flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-800 ${
                     isActive
-                      ? 'bg-slate-900 text-white'
+                      ? 'bg-slate-900 text-white shadow-xs'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
@@ -114,7 +121,7 @@ export function Sidebar({
         </div>
 
         {/* Bottom Monthly Subscription Quota Meter & Account */}
-        <div className="border-t border-slate-200 p-5 space-y-4">
+        <div className="border-t border-slate-200/80 p-4 space-y-3">
           <ThemeToggle theme={theme} onToggle={onToggleTheme} variant="row" />
           <div>
             <div className="flex items-baseline justify-between text-xs">
@@ -127,27 +134,35 @@ export function Sidebar({
             </div>
 
             <div className="mt-3 flex items-baseline justify-between text-xs text-slate-600">
-              <span>Monthly checks</span>
+              <span>{paidUser ? 'Stable credit' : 'Preview mode'}</span>
               <span className="font-mono font-semibold tabular-nums text-slate-900">
-                {subscription.checksUsed} / {subscription.checksLimit}
+                {paidUser
+                  ? formatUsd(getPageCostUsd(remaining))
+                  : 'Free'}
               </span>
             </div>
 
-            <div
-              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100"
-              role="progressbar"
-              aria-valuenow={subscription.checksUsed}
-              aria-valuemin={0}
-              aria-valuemax={subscription.checksLimit}
-              aria-label="Monthly past paper checks used"
-            >
+            {paidUser ? (
               <div
-                className={`h-full transition-transform duration-200 ${
-                  isAtCap ? 'bg-red-600' : 'bg-blue-800'
-                }`}
-                style={{ width: `${usagePct}%` }}
-              />
-            </div>
+                className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100"
+                role="progressbar"
+                aria-valuenow={subscription.checksUsed}
+                aria-valuemin={0}
+                aria-valuemax={subscription.checksLimit}
+                aria-label="Monthly Stable pages used"
+              >
+                <div
+                  className={`h-full transition-transform duration-200 ${
+                    isAtCap ? 'bg-red-600' : 'bg-blue-800'
+                  }`}
+                  style={{ width: `${usagePct}%` }}
+                />
+              </div>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                Stable costs $0.02/page (paid)
+              </p>
+            )}
 
             <div className="mt-2.5 flex items-center justify-between text-xs">
               <span
@@ -155,16 +170,18 @@ export function Sidebar({
                   isAtCap ? 'font-medium text-red-700' : 'text-slate-500'
                 }
               >
-                {isAtCap ? 'Limit reached' : `${remaining} remaining`}
+                {paidUser
+                  ? isAtCap
+                    ? 'Limit reached'
+                    : `${remaining} pages left`
+                  : 'Free for all users'}
               </span>
               <button
                 type="button"
                 onClick={() => onSelectTab('billing')}
                 className="font-medium text-blue-800 hover:underline whitespace-nowrap shrink-0"
               >
-                {subscription.planId === 'pro_20'
-                  ? 'Manage plan'
-                  : 'Upgrade ($20/mo)'}
+                {paidUser ? 'Manage plan' : 'Upgrade'}
               </button>
             </div>
           </div>
@@ -190,7 +207,7 @@ export function Sidebar({
                   {userLabel}
                 </div>
                 <div className="truncate text-[11px] text-slate-500">
-                  Read-only library preview
+                  Guest · Read-only
                 </div>
               </div>
             )}
@@ -234,9 +251,13 @@ export function Sidebar({
             type="button"
             onClick={() => onSelectTab('billing')}
             className="rounded-md px-1.5 py-1 hover:bg-slate-100 text-slate-700"
-            aria-label={`${subscription.checksUsed} of ${subscription.checksLimit} monthly checks used`}
+            aria-label={
+              paidUser
+                ? `${formatUsd(getPageCostUsd(remaining))} Stable credit remaining`
+                : 'Preview mode is free for all users'
+            }
           >
-            {subscription.checksUsed}/{subscription.checksLimit} checks
+            {paidUser ? formatUsd(getPageCostUsd(remaining)) : 'Free'}
           </button>
           <ThemeToggle
             theme={theme}

@@ -172,7 +172,7 @@ function getDodoStatusEdge(env: EdgeRuntimeEnv) {
     webhookConfigured: hasWebhookKey,
     environment: getDodoEnvMode(env),
     priceUsd: 20,
-    monthlyLimit: 50,
+    monthlyLimit: 1000,
   };
 }
 
@@ -924,8 +924,8 @@ export async function handleEdgeApiRequest(
       const { status, message } = classifySafeApiError(
         err,
         checkMode === 'preview'
-          ? 'Preview mark scheme failed while querying NVIDIA NIM.'
-          : 'Mark scheme generation failed while querying OpenRouter AI.'
+          ? 'Preview mark scheme check failed. Please try again.'
+          : 'Stable mark scheme check failed. Please try again.'
       );
       return jsonResponse({ error: message }, status);
     }
@@ -1034,8 +1034,8 @@ export async function handleEdgeApiRequest(
       const { status, message } = classifySafeApiError(
         err,
         checkMode === 'preview'
-          ? 'Preview batch check failed while querying NVIDIA NIM.'
-          : 'Batch examiner annotation failed while querying OpenRouter AI.'
+          ? 'Preview check failed on this batch. Please try again.'
+          : 'Stable check failed on this batch. Please try again.'
       );
       return jsonResponse({ error: message }, status);
     }
@@ -1117,8 +1117,8 @@ export async function handleEdgeApiRequest(
       const { status, message } = classifySafeApiError(
         err,
         checkMode === 'preview'
-          ? 'Preview check failed while querying NVIDIA NIM.'
-          : 'Examiner check failed while querying OpenRouter AI.'
+          ? 'Preview check failed. Please try again.'
+          : 'Stable check failed. Please try again.'
       );
       return jsonResponse({ error: message }, status);
     }

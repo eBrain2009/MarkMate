@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Download,
   ExternalLink,
   FileDown,
@@ -18,7 +19,6 @@ import {
   Minus,
   Plus,
   Send,
-  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -61,7 +61,14 @@ import {
 } from '../utils/pdfExtractor';
 import { isLocalDraftPaperId } from '../utils/papers';
 import { formatRelativeDate, getProfileInitials } from '../utils/profiles';
-import { canRunPaperCheck, getRemainingChecks } from '../utils/quota';
+import {
+  COST_PER_PAGE_USD,
+  canRunPaperCheck,
+  formatUsd,
+  getPageCostUsd,
+  getRemainingChecks,
+  isPaidPlan,
+} from '../utils/quota';
 import { ExportPdfModal } from './ExportPdfModal';
 
 interface StudioViewProps {
@@ -86,10 +93,25 @@ type StudioInspectorTab = 'breakdown' | 'scheme' | 'overview';
 
 const FOCUS_QUICK_CHIPS = [
   'Units & s.f.',
-  'Method marks (M1)',
-  'Sign & algebra errors',
-  'Key definitions',
+  'Method (M1)',
+  'Sign errors',
+  'Definitions',
 ] as const;
+
+const AVATAR_TONES = [
+  'bg-blue-50 text-blue-900 ring-blue-200/80',
+  'bg-emerald-50 text-emerald-900 ring-emerald-200/80',
+  'bg-amber-50 text-amber-900 ring-amber-200/80',
+  'bg-slate-100 text-slate-800 ring-slate-200/90',
+] as const;
+
+function getCommentAvatarTone(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
 
 function getFocusNotePlaceholder(subject: string): string {
   const s = subject.toLowerCase();
@@ -171,7 +193,9 @@ export function StudioView({
   const [inspectorTab, setInspectorTab] =
     useState<StudioInspectorTab>('breakdown');
   const [focusNote, setFocusNote] = useState('');
-  const [checkMode, setCheckMode] = useState<ExaminerCheckMode>('full');
+  const [checkMode, setCheckMode] = useState<ExaminerCheckMode>(
+    isPaidPlan(subscription) ? 'full' : 'preview'
+  );
   const [checking, setChecking] = useState(false);
   const [checkProgress, setCheckProgress] = useState<{
     stage: string;
@@ -384,7 +408,16 @@ export function StudioView({
   }
 
   const remainingChecks = getRemainingChecks(subscription);
-  const quotaStatus = canRunPaperCheck(subscription);
+  const fullPdfQuota = canRunPaperCheck(subscription, {
+    mode: checkMode,
+    pageCount: sortedPages.length,
+  });
+  const singlePageQuota = canRunPaperCheck(subscription, {
+    mode: checkMode,
+    pageCount: 1,
+  });
+  const quotaStatus = fullPdfQuota;
+  const paidUser = isPaidPlan(subscription);
   const hasAnnotations = currentPage.annotations.length > 0;
   const paperTotals = computePaperTotals(paper);
   const paperAccuracyPct =
@@ -420,8 +453,8 @@ export function StudioView({
       return;
     }
 
-    if (!quotaStatus.allowed) {
-      setErrorMsg(quotaStatus.reason ?? 'Monthly check quota reached.');
+    if (!fullPdfQuota.allowed) {
+      setErrorMsg(fullPdfQuota.reason ?? 'Stable credits required.');
       return;
     }
 
@@ -429,8 +462,8 @@ export function StudioView({
     setCheckProgress({
       stage:
         checkMode === 'preview'
-          ? 'Preview (NVIDIA NIM): preparing marking criteria...'
-          : 'Fetching marking scheme & running live web search...',
+          ? 'Preview: preparing marking criteria...'
+          : 'Stable: fetching marking scheme & checking sources...',
       current: 0,
       total: sortedPages.length,
     });
@@ -593,8 +626,8 @@ export function StudioView({
         setCheckProgress({
           stage:
             checkMode === 'preview'
-              ? `Preview (NVIDIA NIM) checking ${rangeLabel} of ${targetSortedPages.length}...`
-              : `AI Examiner checking ${rangeLabel} of ${targetSortedPages.length}...`,
+              ? `Preview checking ${rangeLabel} of ${targetSortedPages.length}...`
+              : `Stable checking ${rangeLabel} of ${targetSortedPages.length}...`,
           current: start,
           total: targetSortedPages.length,
         });
@@ -681,6 +714,7 @@ export function StudioView({
         checkedPages,
         markSchemeSummary,
         markSchemeSources,
+        chargePages: checkMode === 'full' ? checkedPages.length : 0,
       });
 
       onPaperUpdated(savedPaper);
@@ -706,8 +740,8 @@ export function StudioView({
       return;
     }
 
-    if (!quotaStatus.allowed) {
-      setErrorMsg(quotaStatus.reason ?? 'Monthly check quota reached.');
+    if (!singlePageQuota.allowed) {
+      setErrorMsg(singlePageQuota.reason ?? 'Stable credits required.');
       return;
     }
 
@@ -806,6 +840,7 @@ export function StudioView({
         pageScoreTotal: payload.pageScoreTotal,
         markSchemeSummary: payload.markSchemeSummary ?? '',
         markSchemeSources: payload.markSchemeSources ?? [],
+        chargePages: checkMode === 'full' ? 1 : 0,
       });
 
       onPaperUpdated(savedPaper);
@@ -935,13 +970,13 @@ export function StudioView({
       )}
 
       {/* Single Unified Studio Toolbar */}
-      <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 sm:px-3.5 lg:flex-row lg:flex-wrap xl:flex-nowrap lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-2 rounded-2xl border border-slate-200/90 bg-white px-3 py-2.5 sm:px-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:flex-row lg:flex-wrap xl:flex-nowrap lg:items-center lg:justify-between">
         {/* Left: Page Nav + View Mode Switch */}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center w-full lg:w-auto min-w-0">
           <div
             role="group"
             aria-label="Paper page navigation"
-            className="flex items-center justify-between sm:justify-start gap-1 rounded-lg bg-slate-100 p-1 w-full sm:w-auto shrink-0"
+            className="studio-toolbar-track flex items-center justify-between sm:justify-start gap-1 rounded-xl bg-slate-100 p-0.5 ring-1 ring-inset ring-slate-200/70 w-full sm:w-auto shrink-0"
           >
             <button
               type="button"
@@ -952,7 +987,7 @@ export function StudioView({
               }
               aria-label="Previous page"
               title="Previous page (Left arrow)"
-              className="inline-flex h-8 w-8 sm:h-7 sm:w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
+              className="inline-flex h-8 w-8 sm:h-7 sm:w-7 items-center justify-center rounded-lg text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -962,7 +997,7 @@ export function StudioView({
                 aria-label="Select paper page"
                 value={currentPage.pageNumber}
                 onChange={(e) => setSelectedPageNum(Number(e.target.value))}
-                className="h-8 sm:h-7 w-full appearance-none rounded-md bg-white pl-2.5 pr-7 text-xs font-mono tabular-nums font-semibold text-slate-900 shadow-xs focus:outline-none"
+                className="h-8 sm:h-7 w-full appearance-none rounded-lg bg-white pl-2.5 pr-7 text-xs font-mono tabular-nums font-semibold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)] focus:outline-none"
               >
                 {sortedPages.map((p) => {
                   const isChecked = isPageEvaluated(p);
@@ -989,7 +1024,7 @@ export function StudioView({
               }
               aria-label="Next page"
               title="Next page (Right arrow)"
-              className="inline-flex h-8 w-8 sm:h-7 sm:w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
+              className="inline-flex h-8 w-8 sm:h-7 sm:w-7 items-center justify-center rounded-lg text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -998,7 +1033,7 @@ export function StudioView({
           <div
             role="tablist"
             aria-label="Page display mode"
-            className="grid grid-cols-3 sm:inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 w-full sm:w-auto"
+            className="studio-toolbar-track grid grid-cols-3 sm:inline-flex items-center gap-0.5 rounded-xl bg-slate-100 p-0.5 ring-1 ring-inset ring-slate-200/70 w-full sm:w-auto"
           >
             {(
               [
@@ -1023,9 +1058,9 @@ export function StudioView({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setViewMode(mode.id)}
-                  className={`min-h-[34px] sm:min-h-0 px-2 sm:px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap text-center ${
+                  className={`min-h-[34px] sm:min-h-[28px] px-2.5 sm:px-3 py-1 text-xs font-medium rounded-lg transition-all whitespace-nowrap text-center ${
                     active
-                      ? 'bg-white text-slate-900 shadow-xs'
+                      ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -1043,14 +1078,14 @@ export function StudioView({
           <div
             role="group"
             aria-label="Canvas zoom controls"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5"
+            className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-0.5"
           >
             <button
               type="button"
               disabled={zoomPct <= 60}
               onClick={() => setZoomPct((z) => Math.max(60, z - 15))}
               aria-label="Zoom out"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35"
+              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35"
             >
               <Minus className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1058,7 +1093,7 @@ export function StudioView({
               type="button"
               onClick={() => setZoomPct(100)}
               title="Reset zoom to 100%"
-              className="min-w-[44px] h-7 rounded-md px-1 font-mono text-xs font-semibold tabular-nums text-slate-800 hover:bg-slate-100"
+              className="min-w-[42px] h-6.5 rounded-md px-1 font-mono text-xs font-semibold tabular-nums text-slate-800 hover:bg-slate-100"
             >
               {zoomPct}%
             </button>
@@ -1067,7 +1102,7 @@ export function StudioView({
               disabled={zoomPct >= 190}
               onClick={() => setZoomPct((z) => Math.min(190, z + 15))}
               aria-label="Zoom in"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35"
+              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1140,7 +1175,7 @@ export function StudioView({
       </div>
 
       {/* Main Two-Column Studio Workspace */}
-      <div className="grid grid-cols-1 gap-4 sm:gap-5 xl:grid-cols-12 items-start">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 xl:gap-6 items-start">
         {/* Left/Center Canvas Stage */}
         <div
           className={`${
@@ -1149,14 +1184,14 @@ export function StudioView({
         >
           <div
             data-testid="studio-canvas-stage"
-            className={`rounded-xl border border-slate-200 bg-slate-100/90 p-2.5 sm:p-4 sm:pr-5 ${
+            className={`studio-mat subtle-scrollbar rounded-2xl border border-slate-200/90 p-3.5 sm:p-6 ${
               zoomPct > 100 || viewMode === 'split'
                 ? 'overflow-auto max-h-[82vh]'
                 : 'overflow-x-auto'
             }`}
           >
             {checking || renderingComposite ? (
-              <div className="flex min-h-[480px] flex-col items-center justify-center rounded-lg border border-slate-200 bg-white p-8 text-center">
+              <div className="flex min-h-[480px] flex-col items-center justify-center rounded-xl border border-slate-200/90 bg-white paper-sheet-shadow p-8 text-center">
                 <Loader2
                   className="h-8 w-8 animate-spin text-blue-800"
                   aria-hidden="true"
@@ -1194,8 +1229,8 @@ export function StudioView({
                 </p>
               </div>
             ) : viewMode === 'split' ? (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <figure className="rounded-lg border border-slate-200 bg-white p-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <figure className="rounded-xl border border-slate-200/80 bg-white p-2.5 paper-sheet-shadow">
                   <figcaption className="mb-2 px-1 text-xs font-medium text-slate-600">
                     Original PDF · Page {currentPage.pageNumber}
                   </figcaption>
@@ -1203,10 +1238,10 @@ export function StudioView({
                     src={currentPage.originalImageUrl}
                     alt={`${paper.title} page ${currentPage.pageNumber} original`}
                     referrerPolicy="no-referrer"
-                    className="w-full rounded border border-slate-100 bg-white"
+                    className="w-full rounded-md border border-slate-100 bg-white"
                   />
                 </figure>
-                <figure className="rounded-lg border border-slate-200 bg-white p-2">
+                <figure className="rounded-xl border border-slate-200/80 bg-white p-2.5 paper-sheet-shadow">
                   <figcaption className="mb-2 flex items-center justify-between px-1 text-xs font-medium text-slate-600">
                     <span>AI Examiner Annotated</span>
                     {typeof currentPage.pageScoreAwarded === 'number' &&
@@ -1222,7 +1257,7 @@ export function StudioView({
                     src={annotatedSrc}
                     alt={`${paper.title} page ${currentPage.pageNumber} examiner annotated`}
                     referrerPolicy="no-referrer"
-                    className="w-full rounded border border-slate-100 bg-white"
+                    className="w-full rounded-md border border-slate-100 bg-white"
                   />
                 </figure>
               </div>
@@ -1244,7 +1279,7 @@ export function StudioView({
                     viewMode === 'original' ? 'original' : 'examiner annotated'
                   }`}
                   referrerPolicy="no-referrer"
-                  className="w-full rounded-lg border border-slate-200 bg-white shadow-xs"
+                  className="w-full rounded-lg border border-slate-200/80 bg-white paper-sheet-shadow"
                 />
               </div>
             )}
@@ -1255,24 +1290,24 @@ export function StudioView({
             <div
               aria-label="Page thumbnails"
               data-testid="studio-thumbnail-strip"
-              className="rounded-xl border border-slate-200 bg-white p-2.5"
+              className="rounded-2xl border border-slate-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
             >
-              <div className="mb-2 flex items-center justify-between px-1">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <div className="mb-2.5 flex items-center justify-between px-1">
+                <span className="text-xs font-semibold text-slate-700">
                   Pages ({sortedPages.length})
                   {paperTotals.checkedPages > 0 && (
-                    <span className="ml-2 font-mono text-emerald-700 normal-case tracking-normal">
+                    <span className="ml-2 font-mono text-[11px] font-medium text-emerald-700">
                       · {paperTotals.checkedPages} checked
                     </span>
                   )}
                 </span>
                 <span className="hidden sm:inline text-[11px] text-slate-400">
-                  Use ← / → arrow keys to flip pages
+                  ← / → to flip pages
                 </span>
               </div>
               <div
                 ref={thumbStripRef}
-                className="relative flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-1"
+                className="relative flex items-stretch gap-2 overflow-x-auto subtle-scrollbar pb-1.5"
               >
                 {sortedPages.map((p) => {
                   const active = p.pageNumber === currentPage.pageNumber;
@@ -1401,16 +1436,16 @@ export function StudioView({
         <div
           className={`${
             focusExpanded ? 'hidden' : 'xl:col-span-5'
-          } space-y-4 min-w-0 xl:sticky xl:top-5`}
+          } space-y-4 min-w-0 xl:sticky xl:top-[7.25rem]`}
         >
           {/* Primary Action & Score Card */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3.5">
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="font-display text-base font-semibold text-slate-900">
+                <h2 className="font-display text-base font-semibold tracking-tight text-slate-900">
                   AI Examiner Check
                 </h2>
-                <p className="mt-0.5 text-xs text-slate-600">
+                <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
                   Marks all {sortedPages.length}{' '}
                   {sortedPages.length === 1 ? 'page' : 'pages'} against{' '}
                   {paper.board} standards with red-ink annotations.
@@ -1419,10 +1454,10 @@ export function StudioView({
 
               {(paperTotals.checkedPages > 0 ||
                 typeof currentPage.pageScoreTotal === 'number') && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-right shrink-0">
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 text-right shrink-0">
                   {paperTotals.checkedPages > 0 && paperTotals.total > 0 ? (
                     <>
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      <div className="text-[11px] font-medium text-slate-500">
                         Total ({paperTotals.checkedPages}/
                         {paperTotals.totalPages}p)
                       </div>
@@ -1504,10 +1539,10 @@ export function StudioView({
                       key={chip}
                       type="button"
                       onClick={() => appendFocusChip(chip)}
-                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
                         selected
                           ? 'border-blue-800 bg-blue-50 text-blue-900'
-                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                          : 'border-slate-200/90 bg-slate-50/80 text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900'
                       }`}
                     >
                       + {chip}
@@ -1536,17 +1571,17 @@ export function StudioView({
             )}
 
             <div
-              className="rounded-lg border border-slate-200 bg-slate-50/80 p-2 space-y-1.5"
+              className="border-t border-slate-100 pt-3.5 space-y-1.5"
               data-testid="check-mode-selector"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
-                  Check Mode
+                <span className="text-xs font-medium text-slate-700">
+                  Check mode
                 </span>
                 <div
                   role="radiogroup"
                   aria-label="Examiner check mode"
-                  className="inline-flex rounded-md border border-slate-200 bg-white p-0.5"
+                  className="studio-toolbar-track inline-flex rounded-lg bg-slate-100 p-0.5 ring-1 ring-inset ring-slate-200/70"
                 >
                   <button
                     type="button"
@@ -1555,9 +1590,9 @@ export function StudioView({
                     data-testid="check-mode-preview"
                     disabled={checking}
                     onClick={() => setCheckMode('preview')}
-                    className={`rounded px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all disabled:opacity-50 ${
                       checkMode === 'preview'
-                        ? 'bg-slate-900 text-white shadow-xs'
+                        ? 'bg-slate-900 text-white shadow-[0_1px_2px_rgba(15,23,42,0.12)]'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1570,39 +1605,51 @@ export function StudioView({
                     data-testid="check-mode-full"
                     disabled={checking}
                     onClick={() => setCheckMode('full')}
-                    className={`rounded px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all disabled:opacity-50 ${
                       checkMode === 'full'
-                        ? 'bg-blue-800 text-white shadow-xs'
+                        ? 'bg-blue-800 text-white shadow-[0_1px_2px_rgba(29,78,216,0.2)]'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Full
+                    Stable
                   </button>
                 </div>
               </div>
               <p className="text-[11px] text-slate-500 leading-snug">
                 {checkMode === 'preview'
-                  ? 'Fast check via NVIDIA NIM (uses backend .env key)'
-                  : 'Full check with live web mark-scheme search'}
+                  ? 'Free for all users · No credits consumed'
+                  : `Only paid users can use · Consumes credit (${formatUsd(COST_PER_PAGE_USD)} / page)`}
               </p>
             </div>
 
             <div className="space-y-2.5 pt-0.5">
               <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0">
-                  {user
-                    ? `${remainingChecks} of ${subscription.checksLimit} checks left`
-                    : 'Sign in required to save AI checks'}
+                <span
+                  className={
+                    user
+                      ? 'font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0'
+                      : 'text-slate-500 whitespace-nowrap shrink-0'
+                  }
+                >
+                  {!user
+                    ? 'Sign in required to save AI checks'
+                    : checkMode === 'preview'
+                      ? 'Free for all users'
+                      : paidUser
+                        ? `${remainingChecks} pages left (${formatUsd(getPageCostUsd(remainingChecks))})`
+                        : 'Paid plan required for Stable'}
                 </span>
                 {user && user.emailVerified && (
-                  <span className="text-slate-500 whitespace-nowrap shrink-0">
-                    1 credit per run
+                  <span className="font-mono tabular-nums text-slate-500 whitespace-nowrap shrink-0">
+                    {checkMode === 'preview'
+                      ? 'Free'
+                      : `${formatUsd(COST_PER_PAGE_USD)} / page`}
                   </span>
                 )}
               </div>
 
               {user && user.emailVerified ? (
-                quotaStatus.allowed ? (
+                fullPdfQuota.allowed ? (
                   <button
                     type="button"
                     disabled={checking}
@@ -1620,9 +1667,11 @@ export function StudioView({
                       </>
                     ) : (
                       <>
-                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
                         <span>
-                          Check Entire PDF ({sortedPages.length}p · 1 credit)
+                          {checkMode === 'preview'
+                            ? `Check Entire PDF (${sortedPages.length}p · Free)`
+                            : `Check Entire PDF (${sortedPages.length}p · ${formatUsd(fullPdfQuota.costUsd)})`}
                         </span>
                       </>
                     )}
@@ -1631,7 +1680,7 @@ export function StudioView({
                   <button
                     type="button"
                     onClick={onGoToBilling}
-                    className="inline-flex w-full items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
+                    className="inline-flex w-full min-h-[40px] items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
                   >
                     <span>Upgrade to Pro ($20/mo)</span>
                   </button>
@@ -1652,11 +1701,13 @@ export function StudioView({
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
-                      disabled={checking || !quotaStatus.allowed}
+                      disabled={checking || !singlePageQuota.allowed}
                       onClick={() => void handleRunExaminerCheck()}
                       className="font-medium text-slate-600 hover:text-blue-800 hover:underline disabled:opacity-50 whitespace-nowrap"
                     >
-                      Re-check Page {currentPage.pageNumber} only (1 credit)
+                      {checkMode === 'preview'
+                        ? `Re-check Page ${currentPage.pageNumber} only (Free)`
+                        : `Re-check Page ${currentPage.pageNumber} only (${formatUsd(COST_PER_PAGE_USD)})`}
                     </button>
 
                     {paperTotals.checkedPages > 0 && (
@@ -1671,8 +1722,10 @@ export function StudioView({
                       </button>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-snug">
-                    Each AI run uses 1 credit — choose full PDF marking or a targeted single-page re-check.
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    {checkMode === 'preview'
+                      ? 'Preview is free for all users and never uses credits.'
+                      : `Stable mode costs ${formatUsd(COST_PER_PAGE_USD)} per page checked. Switch to Preview anytime for free checks.`}
                   </p>
                 </div>
               )}
@@ -1680,12 +1733,12 @@ export function StudioView({
           </div>
 
           {/* 3-Tab Examiner Inspector */}
-          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div
               role="tablist"
               aria-label="Examiner inspector tabs"
               data-testid="studio-inspector-tabs"
-              className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/70 p-1 gap-1"
+              className="studio-toolbar-track grid grid-cols-3 border-b border-slate-200/80 bg-slate-100/70 p-1 gap-1"
             >
               {(
                 [
@@ -1716,9 +1769,9 @@ export function StudioView({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setInspectorTab(tab.id)}
-                    className={`rounded-md px-2 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`rounded-lg px-2 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
                       active
-                        ? 'bg-white text-slate-900 shadow-xs'
+                        ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1737,16 +1790,16 @@ export function StudioView({
               })}
             </div>
 
-            <div className="p-4 sm:p-5 max-h-[520px] overflow-y-auto space-y-4">
+            <div className="subtle-scrollbar p-4 sm:p-5 max-h-[520px] overflow-y-auto space-y-4">
               {inspectorTab === 'breakdown' && (
                 <>
                   {currentPage.annotations.length === 0 &&
                   currentPage.criteria.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center space-y-1.5">
+                    <div className="rounded-xl bg-slate-50/80 px-4 py-7 text-center space-y-1.5">
                       <p className="text-xs font-semibold text-slate-700">
                         No examiner marks on Page {currentPage.pageNumber} yet
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="mx-auto max-w-[34ch] text-xs leading-relaxed text-slate-500">
                         Run an AI Check above to place ticks, corrections, mark codes, and score breakdowns on this page.
                       </p>
                     </div>
@@ -1756,7 +1809,7 @@ export function StudioView({
                       {currentPage.annotations.length > 0 && (
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                            <h3 className="text-xs font-semibold text-slate-700">
                               Marked Corrections ({currentCorrectionCounts.total})
                             </h3>
                             <span className="font-mono text-[11px] tabular-nums text-slate-500">
@@ -1778,36 +1831,42 @@ export function StudioView({
                               )}
                             </span>
                           </div>
-                          <ul className="space-y-1.5">
+                          <ul className="space-y-2">
                             {currentPage.annotations.map((ann) => {
                               const toneStyle =
                                 ann.tone === 'awarded'
-                                  ? 'border-l-emerald-600 bg-emerald-50/60'
+                                  ? 'border-emerald-200/80 bg-emerald-50/55'
                                   : ann.tone === 'deducted'
-                                    ? 'border-l-red-600 bg-red-50/70'
-                                    : 'border-l-blue-700 bg-blue-50/60';
+                                    ? 'border-red-200/80 bg-red-50/60'
+                                    : 'border-blue-200/80 bg-blue-50/55';
                               const tagColor =
                                 ann.tone === 'awarded'
                                   ? 'text-emerald-800'
                                   : ann.tone === 'deducted'
                                     ? 'text-red-800'
                                     : 'text-blue-900';
+                              const toneLabel =
+                                ann.tone === 'awarded'
+                                  ? 'Awarded'
+                                  : ann.tone === 'deducted'
+                                    ? 'Deducted'
+                                    : 'Note';
                               return (
                                 <li
                                   key={ann.id}
-                                  className={`rounded-r-lg border border-slate-200/80 border-l-[3px] px-3 py-2 text-xs ${toneStyle}`}
+                                  className={`rounded-xl border px-3 py-2.5 text-xs ${toneStyle}`}
                                 >
                                   <div className="flex items-center justify-between gap-2">
                                     <span
-                                      className={`font-mono text-[10px] font-bold uppercase tracking-wider ${tagColor}`}
+                                      className={`font-mono text-[11px] font-semibold ${tagColor}`}
                                     >
-                                      {ann.tone}
+                                      {toneLabel}
                                       {ann.markCode ? ` · ${ann.markCode}` : ''}
                                     </span>
                                     <div className="flex items-center gap-1 shrink-0">
                                       {ann.kind === 'graph' && ann.graphSpec && (
                                         <span
-                                          className="font-mono text-[9px] font-bold uppercase tracking-wider text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5"
+                                          className="font-mono text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5"
                                           title={
                                             ann.graphSpec.title
                                               ? `Plotted graph: ${ann.graphSpec.title}`
@@ -1819,7 +1878,7 @@ export function StudioView({
                                       )}
                                       {ann.ocrGrounded && (
                                         <span
-                                          className="font-mono text-[9px] font-bold uppercase tracking-wider text-blue-700 bg-blue-100/80 border border-blue-200 rounded px-1.5 py-0.5"
+                                          className="font-mono text-[10px] font-semibold text-blue-700 bg-blue-100/80 border border-blue-200 rounded px-1.5 py-0.5"
                                           title={
                                             ann.anchorText
                                               ? `Snapped to OCR text: "${ann.anchorText}"`
@@ -1831,7 +1890,7 @@ export function StudioView({
                                       )}
                                     </div>
                                   </div>
-                                  <p className="mt-0.5 text-slate-800 leading-snug">
+                                  <p className="mt-1 text-slate-800 leading-snug">
                                     {ann.label}
                                   </p>
                                 </li>
@@ -1844,7 +1903,7 @@ export function StudioView({
                       {/* Question Criteria Breakdown */}
                       {currentPage.criteria.length > 0 && (
                         <div className="space-y-2.5">
-                          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                          <h3 className="text-xs font-semibold text-slate-700">
                             Question Criteria ({currentPage.criteria.length})
                           </h3>
                           <div className="divide-y divide-slate-100">
@@ -1944,7 +2003,7 @@ export function StudioView({
                       {paper.markSchemeSummary}
                     </p>
                   ) : (
-                    <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-5 text-center text-xs text-slate-500">
+                    <p className="rounded-xl bg-slate-50/80 px-4 py-6 text-center text-xs leading-relaxed text-slate-500">
                       Run Check Entire PDF above to generate marking scheme guidance and reference citations.
                     </p>
                   )}
@@ -2056,19 +2115,19 @@ export function StudioView({
       <div
         id="paper-discussion"
         ref={discussionRef}
-        className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5"
+        className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 space-y-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-baseline gap-2.5">
             <MessageSquare
-              className="h-4 w-4 text-slate-700"
+              className="h-4 w-4 self-center text-slate-600"
               aria-hidden="true"
             />
-            <h2 className="font-display text-base font-semibold text-slate-900">
+            <h2 className="font-display text-base font-semibold tracking-tight text-slate-900">
               Discussion &amp; Comments
             </h2>
             <span className="font-mono text-xs tabular-nums text-slate-500">
-              ({comments.length})
+              {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
             </span>
           </div>
 
@@ -2077,10 +2136,10 @@ export function StudioView({
             disabled={liking}
             onClick={() => void handleLikeClick()}
             aria-pressed={Boolean(paper.likedByMe)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
               paper.likedByMe
                 ? 'border-red-200 bg-red-50 text-red-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
             }`}
           >
             <Heart
@@ -2089,8 +2148,8 @@ export function StudioView({
               }`}
               aria-hidden="true"
             />
-            <span>{paper.likedByMe ? 'Liked' : 'Like Paper'}</span>
-            <span className="font-mono tabular-nums">
+            <span>{paper.likedByMe ? 'Liked' : 'Like'}</span>
+            <span className="font-mono tabular-nums text-slate-500">
               {paper.likeCount ?? 0}
             </span>
           </button>
@@ -2110,7 +2169,7 @@ export function StudioView({
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
               placeholder="Ask about a step in the marking scheme, share an alternative method, or leave feedback..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:bg-white focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:bg-white focus:outline-none transition-colors"
             />
             {commentError && (
               <p role="alert" className="text-xs text-red-700">
@@ -2134,7 +2193,7 @@ export function StudioView({
               <button
                 type="submit"
                 disabled={postingComment || !commentText.trim()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{postingComment ? 'Posting...' : 'Post Comment'}</span>
@@ -2142,15 +2201,14 @@ export function StudioView({
             </div>
           </form>
         ) : (
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4">
             <span className="text-xs text-slate-600">
-              Sign in with your MarkMate account to like past papers and post
-              comments.
+              Sign in with your MarkMate account to like past papers and join the discussion.
             </span>
             <button
               type="button"
               onClick={onRequireAuth}
-              className="inline-flex items-center gap-1.5 self-start sm:self-auto rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="inline-flex h-8 items-center gap-1.5 self-start sm:self-auto rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Sign in to Comment</span>
@@ -2160,7 +2218,7 @@ export function StudioView({
 
         {/* Comments List */}
         {comments.length === 0 ? (
-          <p className="py-4 text-center text-xs text-slate-500">
+          <p className="py-5 text-center text-xs text-slate-500">
             No comments yet. Be the first to discuss this paper or marking
             scheme.
           </p>
@@ -2171,15 +2229,16 @@ export function StudioView({
                 user?.emailVerified &&
                   (user.uid === comment.authorId || user.uid === paper.ownerId)
               );
+              const avatarTone = getCommentAvatarTone(comment.authorName);
               return (
-                <li key={comment.id} className="py-3.5 first:pt-1 last:pb-0">
+                <li key={comment.id} className="py-4 first:pt-1 last:pb-0">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
                       <button
                         type="button"
                         onClick={() => onOpenProfile(comment.authorId)}
                         aria-label={`Open channel for ${comment.authorName}`}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 font-display text-xs font-bold text-white hover:bg-blue-800 transition-colors"
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-xs font-bold ring-1 transition-transform hover:scale-105 ${avatarTone}`}
                       >
                         {getProfileInitials(comment.authorName)}
                       </button>
@@ -2196,14 +2255,14 @@ export function StudioView({
                           <span className="font-mono text-[11px] text-slate-500">
                             @{comment.authorHandle}
                           </span>
-                          <span aria-hidden="true" className="text-slate-400">
+                          <span aria-hidden="true" className="text-slate-300">
                             ·
                           </span>
                           <span className="text-[11px] text-slate-500">
                             {formatRelativeDate(comment.createdAt)}
                           </span>
                         </div>
-                        <p className="mt-1 text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
+                        <p className="mt-1.5 max-w-[70ch] text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
                           {comment.text}
                         </p>
                       </div>

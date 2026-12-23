@@ -16,13 +16,16 @@ import {
 } from '../services/firestoreService';
 import type { SubscriptionState } from '../types';
 import { parseApiJsonResponse } from '../utils/apiResponse';
+import { InkHighlight, InkUnderline, MessyNote } from './HandMarks';
 import {
-  FREE_PREVIEW_LIMIT,
+  COST_PER_PAGE_USD,
   PRO_PLAN_MONTHLY_LIMIT,
   PRO_PLAN_PRICE_USD,
-  formatCostPerCheck,
+  formatUsd,
+  getPageCostUsd,
   getRemainingChecks,
   getUsagePercent,
+  isPaidPlan,
 } from '../utils/quota';
 
 export interface DodoStatus {
@@ -71,10 +74,8 @@ export function SubscriptionView({
 
   const remaining = getRemainingChecks(subscription);
   const usagePct = getUsagePercent(subscription);
-  const costPerCheck = formatCostPerCheck(
-    subscription.priceUsdMonthly,
-    subscription.checksLimit
-  );
+  const paidUser = isPaidPlan(subscription);
+  const remainingUsd = getPageCostUsd(remaining);
 
   async function handleDodoUpgrade() {
     setErrorMsg(null);
@@ -182,7 +183,7 @@ export function SubscriptionView({
         onPaymentNotice({
           tone: 'success',
           message:
-            'MarkMate Pro ($20/month · 50 checks) is now active via Dodo Payments.',
+            'MarkMate Pro ($20/month · 1,000 Stable pages at $0.02/page) is now active via Dodo Payments.',
         });
       } else {
         onPaymentNotice({
@@ -314,19 +315,12 @@ export function SubscriptionView({
       onRequireAuth();
       return;
     }
-    if (subscription.checksUsed > FREE_PREVIEW_LIMIT) {
-      setErrorMsg(
-        `Starter Preview is capped at ${FREE_PREVIEW_LIMIT} checks/month and you have already consumed ${subscription.checksUsed} checks in this billing cycle.`
-      );
-      return;
-    }
-
     setProcessing(true);
     try {
       await switchToStarterInFirestore(user.uid, subscription.checksUsed);
       onPaymentNotice({
         tone: 'info',
-        message: 'Switched back to Starter Preview (3 checks/month).',
+        message: 'Switched back to Starter Free (Preview mode is free for all users).',
       });
     } catch (err) {
       setErrorMsg(
@@ -341,16 +335,26 @@ export function SubscriptionView({
     <section aria-labelledby="billing-heading" className="space-y-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1
-            id="billing-heading"
-            className="font-display text-2xl font-bold tracking-tight text-slate-900 text-balance"
-          >
-            Subscription &amp; Monthly Check Allowance
-          </h1>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1
+              id="billing-heading"
+              className="font-display text-2xl font-bold tracking-tight text-slate-900 text-balance"
+            >
+              Subscription &amp;{' '}
+              <InkUnderline tone="green">Monthly Allowance</InkUnderline>
+            </h1>
+            <MessyNote tone="red" rotate={-3} className="text-2xl">
+              $0.02 / pg!
+            </MessyNote>
+          </div>
           <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-            Simple monthly pricing built for focused exam preparation: $20/month
-            for 50 full past-paper examiner checks with syllabus mark scheme
-            grading, billed securely via Dodo Payments.
+            <InkHighlight tone="amber" className="text-slate-900 font-medium">
+              Preview mode is free for all users.
+            </InkHighlight>{' '}
+            Stable mode is for paid accounts and uses credit at{' '}
+            {formatUsd(COST_PER_PAGE_USD)} per page — $20/month includes{' '}
+            {PRO_PLAN_MONTHLY_LIMIT.toLocaleString()} Stable pages via Dodo
+            Payments.
           </p>
         </div>
 
@@ -424,7 +428,7 @@ export function SubscriptionView({
 
       {/* Usage Summary Strip (2x2 on Phone) */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="text-[11px] sm:text-xs font-medium text-slate-500">
             Current Plan
           </div>
@@ -436,68 +440,68 @@ export function SubscriptionView({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="text-[11px] sm:text-xs font-medium text-slate-500">
-            Checks Used
+            Stable Pages Used
           </div>
           <div
             data-testid="quota-used-counter"
             className="mt-1.5 font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900"
           >
-            {subscription.checksUsed} / {subscription.checksLimit}
+            {paidUser
+              ? `${subscription.checksUsed.toLocaleString()} / ${subscription.checksLimit.toLocaleString()}`
+              : 'Preview only'}
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
             <div
-              className={`h-full ${
-                remaining === 0 ? 'bg-red-600' : 'bg-blue-800'
+              className={`h-full rounded-full ${
+                paidUser && remaining === 0 ? 'bg-red-600' : 'bg-blue-800'
               }`}
-              style={{ width: `${usagePct}%` }}
+              style={{ width: `${paidUser ? usagePct : 0}%` }}
             />
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="text-[11px] sm:text-xs font-medium text-slate-500">
-            Remaining
+            Credit Balance
           </div>
           <div className="mt-1.5 font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900">
-            {remaining} checks
+            {paidUser ? formatUsd(remainingUsd) : 'Free Preview'}
           </div>
           <div className="mt-1 text-[11px] sm:text-xs text-slate-600">
-            Resets{' '}
-            {new Date(subscription.billingCycleEnd).toLocaleDateString('en-US', {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-              timeZone: 'UTC',
-            })}
+            {paidUser ? (
+              <>
+                {remaining.toLocaleString()} pages · resets{' '}
+                {new Date(subscription.billingCycleEnd).toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  year: 'numeric',
+                  timeZone: 'UTC',
+                })}
+              </>
+            ) : (
+              'Upgrade for Stable credits'
+            )}
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="text-[11px] sm:text-xs font-medium text-slate-500">
-            Effective Rate
+            Per-Page Rate
           </div>
           <div className="mt-1.5 font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900">
-            {subscription.priceUsdMonthly <= 0
-              ? 'Free'
-              : `${costPerCheck} / check`}
+            {paidUser ? `${formatUsd(COST_PER_PAGE_USD)} / page` : 'Free'}
           </div>
           <div className="mt-1 text-[11px] sm:text-xs text-slate-600">
-            Web mark scheme search
+            {paidUser ? 'Stable mode · Preview free' : 'Preview free for all users'}
           </div>
         </div>
       </div>
 
       {/* Pricing Plans */}
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-2">
-        <div
-          className={`rounded-xl border-2 p-4 sm:p-6 flex flex-col justify-between bg-white ${
-            subscription.planId === 'pro_20'
-              ? 'border-blue-800 ring-1 ring-blue-800/15'
-              : 'border-blue-800/80 ring-1 ring-blue-800/10'
-          }`}
-        >
+        <div className="rounded-2xl border border-blue-700/70 bg-white p-5 sm:p-6 flex flex-col justify-between ring-1 ring-blue-700/10 shadow-[0_8px_28px_-14px_rgba(29,78,216,0.22)]">
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div>
@@ -520,15 +524,21 @@ export function SubscriptionView({
 
             <dl className="mt-5 divide-y divide-slate-100 border-t border-slate-100 text-sm">
               <div className="flex items-center justify-between gap-3 py-2.5">
-                <dt className="text-slate-600 shrink-0">Monthly past-paper checks</dt>
+                <dt className="text-slate-600 shrink-0">Stable mode allowance</dt>
                 <dd className="font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                  {PRO_PLAN_MONTHLY_LIMIT} checks / mo
+                  {PRO_PLAN_MONTHLY_LIMIT.toLocaleString()} pages / mo
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3 py-2.5">
-                <dt className="text-slate-600 shrink-0">PDF-to-image page extraction</dt>
+                <dt className="text-slate-600 shrink-0">Credit rate per page</dt>
                 <dd className="font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                  Up to 60 pages / paper
+                  {formatUsd(COST_PER_PAGE_USD)} / page
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Preview mode</dt>
+                <dd className="font-medium text-slate-900 whitespace-nowrap">
+                  Free · No credits used
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3 py-2.5">
@@ -543,10 +553,6 @@ export function SubscriptionView({
                   Annotated .PDF + Analytics
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <dt className="text-slate-600 shrink-0">Billing provider</dt>
-                <dd className="font-medium text-slate-900 whitespace-nowrap">Dodo Payments</dd>
-              </div>
             </dl>
           </div>
 
@@ -554,7 +560,7 @@ export function SubscriptionView({
             {subscription.planId === 'pro_20' ? (
               <div className="space-y-2.5">
                 <div className="w-full rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-center text-sm font-semibold text-blue-900">
-                  Active Plan · $20/month (50 checks)
+                  Active Plan · $20/month ({PRO_PLAN_MONTHLY_LIMIT.toLocaleString()} Stable pages)
                 </div>
 
                 {subscription.dodoSessionId && (
@@ -702,17 +708,17 @@ export function SubscriptionView({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 flex flex-col justify-between">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 flex flex-col justify-between shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div>
                 <div className="text-xs font-medium text-slate-500">
                   {subscription.planId === 'starter_free'
-                    ? 'Active · For initial script testing'
-                    : 'For initial script testing'}
+                    ? 'Active · Free for all users'
+                    : 'Free for all users'}
                 </div>
                 <h2 className="mt-1 font-display text-xl font-bold text-slate-900">
-                  Starter Preview
+                  Starter Free
                 </h2>
               </div>
               <div className="text-right shrink-0">
@@ -725,9 +731,15 @@ export function SubscriptionView({
 
             <dl className="mt-5 divide-y divide-slate-100 border-t border-slate-100 text-sm">
               <div className="flex items-center justify-between gap-3 py-2.5">
-                <dt className="text-slate-600 shrink-0">Monthly past-paper checks</dt>
-                <dd className="font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                  {FREE_PREVIEW_LIMIT} checks / mo
+                <dt className="text-slate-600 shrink-0">Preview mode</dt>
+                <dd className="font-medium text-slate-900 whitespace-nowrap">
+                  Free for all users
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <dt className="text-slate-600 shrink-0">Stable mode</dt>
+                <dd className="font-medium text-slate-900 whitespace-nowrap">
+                  Paid users only ($0.02 / page)
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3 py-2.5">
@@ -737,14 +749,8 @@ export function SubscriptionView({
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3 py-2.5">
-                <dt className="text-slate-600 shrink-0">Community library &amp; Solving</dt>
+                <dt className="text-slate-600 shrink-0">Community library &amp; Read &amp; Write</dt>
                 <dd className="font-medium text-slate-900 whitespace-nowrap">Included</dd>
-              </div>
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <dt className="text-slate-600 shrink-0">Quota cap enforcement</dt>
-                <dd className="font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                  Stops at 3 checks
-                </dd>
               </div>
               <div className="flex items-center justify-between gap-3 py-2.5">
                 <dt className="text-slate-600 shrink-0">Billing</dt>
@@ -758,7 +764,7 @@ export function SubscriptionView({
           <div className="mt-6">
             {subscription.planId === 'starter_free' ? (
               <div className="w-full rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 text-center text-sm font-semibold text-slate-800">
-                Current Plan · Starter Preview
+                Current Plan · Starter Free
               </div>
             ) : (
               <button
@@ -767,7 +773,7 @@ export function SubscriptionView({
                 onClick={() => void handleSwitchStarter()}
                 className="w-full rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
               >
-                {processing ? 'Updating Plan...' : 'Switch to Starter Preview'}
+                {processing ? 'Updating Plan...' : 'Switch to Starter Free'}
               </button>
             )}
           </div>
@@ -775,7 +781,7 @@ export function SubscriptionView({
       </div>
 
       {/* Monthly Check Ledger Table */}
-      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div className="border-b border-slate-200 px-5 py-4 flex items-center justify-between">
           <h2 className="font-display text-sm font-semibold text-slate-900">
             Monthly Past-Paper Check Ledger
