@@ -105,7 +105,7 @@
         },
         "board": {
           "type": "string",
-          "enum": ["Cambridge CAIE", "Edexcel", "AQA", "OCR", "IB", "WJEC"]
+          "enum": ["Cambridge CAIE", "Edexcel", "OCR", "IB", "WJEC"]
         },
         "paperCode": {
           "type": "string",
@@ -168,7 +168,7 @@
         },
         "board": {
           "type": "string",
-          "enum": ["Cambridge CAIE", "Edexcel", "AQA", "OCR", "IB", "WJEC"]
+          "enum": ["Cambridge CAIE", "Edexcel", "OCR", "IB", "WJEC"]
         },
         "subject": {
           "type": "string",

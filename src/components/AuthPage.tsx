@@ -14,6 +14,8 @@ import authEditorialDeskImg from '../assets/images/auth_editorial_desk_179623270
 import { MarkMateLogo } from './MarkMateLogo';
 import { ThemeToggle } from './ThemeToggle';
 import { InkTick, InkUnderline, MessyNote } from './HandMarks';
+import { NON_AFFILIATION_DISCLAIMER } from '../utils/compliance';
+import type { LegalPageId } from '../utils/routing';
 import type { ThemeMode } from '../utils/theme';
 
 interface AuthPageProps {
@@ -21,6 +23,7 @@ interface AuthPageProps {
   initialMode?: AuthMode;
   onBackToHome?: () => void;
   onExplorePublic: () => void;
+  onOpenLegalPage?: (page: LegalPageId) => void;
   onVerificationRefreshed: () => Promise<void>;
   theme: ThemeMode;
   onToggleTheme: () => void;
@@ -56,6 +59,7 @@ export function AuthPage({
   initialMode = 'signin',
   onBackToHome,
   onExplorePublic,
+  onOpenLegalPage,
   onVerificationRefreshed,
   theme,
   onToggleTheme,
@@ -467,13 +471,76 @@ export function AuthPage({
                   </span>
                 </button>
               </form>
+
+              <p className="text-[11px] leading-relaxed text-slate-500 text-center">
+                By continuing, you agree to MarkMate&apos;s{' '}
+                <button
+                  type="button"
+                  onClick={() => onOpenLegalPage?.('terms')}
+                  className="font-semibold text-slate-700 hover:text-blue-800 underline underline-offset-2"
+                >
+                  Terms of Service
+                </button>{' '}
+                and{' '}
+                <button
+                  type="button"
+                  onClick={() => onOpenLegalPage?.('privacy')}
+                  className="font-semibold text-slate-700 hover:text-blue-800 underline underline-offset-2"
+                >
+                  Privacy Policy
+                </button>
+                .
+              </p>
             </div>
           )}
         </main>
 
-        <footer className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-          <span>MarkMate · Preview free · Stable $0.02/page</span>
-          <span>Secured by Firebase &amp; Dodo Payments</span>
+        <footer className="space-y-1.5 text-[11px] text-slate-500 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {onBackToHome && (
+                <button
+                  type="button"
+                  onClick={onBackToHome}
+                  className="hover:text-slate-900 hover:underline"
+                >
+                  Boards
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenLegalPage?.('terms')}
+                className="hover:text-slate-900 hover:underline"
+              >
+                Terms
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalPage?.('privacy')}
+                className="hover:text-slate-900 hover:underline"
+              >
+                Privacy
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalPage?.('dmca')}
+                className="hover:text-slate-900 hover:underline"
+              >
+                Copyright / DMCA
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalPage?.('refunds')}
+                className="hover:text-slate-900 hover:underline"
+              >
+                Refunds
+              </button>
+            </div>
+            <span>Secured by Firebase &amp; Dodo Payments</span>
+          </div>
+          <p className="text-[10px] leading-snug text-slate-400">
+            {NON_AFFILIATION_DISCLAIMER}
+          </p>
         </footer>
       </div>
 
@@ -507,7 +574,7 @@ export function AuthPage({
             Examiner-grade feedback grounded in syllabus marking schemes.
           </p>
           <p className="mt-1.5 text-xs text-slate-200">
-            Cambridge CAIE · Edexcel · AQA · OCR · IB · WJEC
+            Cambridge CAIE · Edexcel · OCR · IB · WJEC
           </p>
         </div>
       </aside>

@@ -1,4 +1,6 @@
 import { ArrowRight, FileDown } from 'lucide-react';
+import { NON_AFFILIATION_DISCLAIMER } from '../utils/compliance';
+import type { LegalPageId } from '../utils/routing';
 import type { ThemeMode } from '../utils/theme';
 import {
   PRO_PLAN_MONTHLY_LIMIT,
@@ -21,6 +23,7 @@ interface LandingPageProps {
   onSignIn: () => void;
   onStartFree: () => void;
   onBrowseLibrary: () => void;
+  onOpenLegalPage?: (page: LegalPageId) => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
 }
@@ -28,7 +31,6 @@ interface LandingPageProps {
 const EXAM_BOARDS: Array<{ name: string; levels: string }> = [
   { name: 'Cambridge CAIE', levels: 'IGCSE · AS & A-Level' },
   { name: 'Edexcel', levels: 'GCSE · IAS · IAL' },
-  { name: 'AQA', levels: 'GCSE · A-Level' },
   { name: 'OCR', levels: 'GCSE · A-Level' },
   { name: 'IB', levels: 'MYP · Diploma' },
   { name: 'WJEC', levels: 'GCSE · AS & A-Level' },
@@ -89,6 +91,7 @@ export function LandingPage({
   onSignIn,
   onStartFree,
   onBrowseLibrary,
+  onOpenLegalPage,
   theme,
   onToggleTheme,
 }: LandingPageProps) {
@@ -168,12 +171,12 @@ export function LandingPage({
             <div className="lg:col-span-7">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <p className="font-mono text-xs font-medium text-slate-500">
-                  Cambridge CAIE · Edexcel · AQA · OCR · IB · WJEC
+                  Cambridge CAIE · Edexcel · OCR · IB · WJEC
                 </p>
                 <span className="inline-flex items-center gap-1">
                   <InkTick size={16} />
                   <MessyNote tone="green" rotate={-3} className="text-2xl">
-                    all 6 checked!
+                    all 5 checked!
                   </MessyNote>
                 </span>
               </div>
@@ -255,7 +258,7 @@ export function LandingPage({
               <div className="mt-12 grid grid-cols-3 gap-6 border-t border-slate-200 pt-7 sm:max-w-2xl">
                 <div>
                   <p className="font-hand text-3xl sm:text-4xl font-bold text-slate-900 tabular-nums leading-none">
-                    6
+                    5
                   </p>
                   <p className="mt-1 text-xs text-slate-500">Exam boards</p>
                 </div>
@@ -428,7 +431,7 @@ export function LandingPage({
                 <p className="font-hand text-xl font-bold text-[#dc2626] tabular-nums">
                   02. Visual Corrections
                 </p>
-                <InkCross size={18} />
+                <InkTick size={20} />
               </div>
               <h3 className="mt-2 font-display text-xl font-bold tracking-tight text-slate-900">
                 Corrected graphs drawn{' '}
@@ -472,19 +475,11 @@ export function LandingPage({
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
               <div className="max-w-2xl">
                 <h2
-                  className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 leading-[1.2]"
+                  className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 leading-[1.28]"
                 >
                   <span className="block">How a paper goes from</span>
-                  <span className="mt-5 block">
-                    <InkStrike
-                      correction="marked!"
-                      correctionTone="green"
-                      correctionOffsetClass="-top-[0.76em]"
-                      correctionSizeClass="text-[0.92em]"
-                      className="mr-1.5"
-                    >
-                      messy PDF
-                    </InkStrike>{' '}
+                  <span className="mt-2 block">
+                    <InkHighlight tone="amber">photo or PDF</InkHighlight>{' '}
                     to{' '}
                     <InkUnderline tone="red" double>
                       graded script
@@ -567,7 +562,7 @@ export function LandingPage({
             </button>
           </div>
 
-          <div className="mt-8 grid grid-cols-2 divide-y divide-slate-200 border-y border-slate-200 sm:grid-cols-3 lg:grid-cols-6 sm:divide-y-0">
+          <div className="mt-8 grid grid-cols-2 divide-y divide-slate-200 border-y border-slate-200 sm:grid-cols-3 lg:grid-cols-5 sm:divide-y-0">
             {EXAM_BOARDS.map((board) => (
               <div
                 key={board.name}
@@ -632,7 +627,7 @@ export function LandingPage({
                   <ul className="mt-6 space-y-2.5 border-t border-slate-200 pt-6 text-sm text-slate-700">
                     <li className="flex items-start gap-2.5">
                       <InkTick size={17} className="mt-0.5" />
-                      <span>Browse and share papers across all 6 exam boards</span>
+                      <span>Browse and share papers across all 5 exam boards</span>
                     </li>
                     <li className="flex items-start gap-2.5">
                       <InkTick size={17} className="mt-0.5" />
@@ -757,36 +752,64 @@ export function LandingPage({
 
       {/* Quiet Footer */}
       <footer className="border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-6 px-4 py-10 sm:flex-row sm:items-center sm:px-6 lg:px-8">
-          <MarkMateLogo size={24} wordmarkClassName="text-base" />
+        <div className="mx-auto max-w-[1200px] px-4 py-10 sm:px-6 lg:px-8 space-y-5">
+          <div className="flex flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
+            <MarkMateLogo size={24} wordmarkClassName="text-base" />
 
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs sm:text-sm text-slate-600">
-            <a href="#what-we-provide" className="hover:text-slate-900 transition-colors">
-              Features
-            </a>
-            <a href="#how-it-works" className="hover:text-slate-900 transition-colors">
-              How it works
-            </a>
-            <a href="#pricing" className="hover:text-slate-900 transition-colors">
-              Pricing
-            </a>
-            <button
-              type="button"
-              onClick={onBrowseLibrary}
-              className="hover:text-slate-900 transition-colors"
-            >
-              Shared Library
-            </button>
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="hover:text-slate-900 transition-colors"
-            >
-              Sign in
-            </button>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs sm:text-sm text-slate-600">
+              <a href="#boards" className="hover:text-slate-900 transition-colors">
+                Boards
+              </a>
+              <button
+                type="button"
+                onClick={onBrowseLibrary}
+                className="hover:text-slate-900 transition-colors"
+              >
+                Shared Library
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalPage?.('terms')}
+                className="hover:text-slate-900 transition-colors"
+              >
+                Terms
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalPage?.('privacy')}
+                className="hover:text-slate-900 transition-colors"
+              >
+                Privacy
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalPage?.('dmca')}
+                className="hover:text-slate-900 transition-colors"
+              >
+                Copyright / DMCA
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegalPage?.('refunds')}
+                className="hover:text-slate-900 transition-colors"
+              >
+                Refunds
+              </button>
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="hover:text-slate-900 transition-colors font-medium text-slate-900"
+              >
+                Sign in
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-500 shrink-0">© 2026 MarkMate</p>
           </div>
 
-          <p className="text-xs text-slate-500">© 2026 MarkMate</p>
+          <p className="border-t border-slate-100 pt-4 text-[11px] leading-relaxed text-slate-500">
+            {NON_AFFILIATION_DISCLAIMER}
+          </p>
         </div>
       </footer>
     </div>

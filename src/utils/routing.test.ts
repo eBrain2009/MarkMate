@@ -12,12 +12,18 @@ test('normalizePathname trims trailing slashes and strips query/hash', () => {
   assert.equal(normalizePathname('/library/'), '/library');
   assert.equal(normalizePathname('/studio/wph11-01?foo=1#top'), '/studio/wph11-01');
   assert.equal(normalizePathname('/plan///'), '/plan');
+  assert.equal(normalizePathname('/terms/'), '/terms');
 });
 
-test('parseAppRoute parses core workspace and auth routes', () => {
+test('parseAppRoute parses core workspace, auth, and legal routes', () => {
   assert.deepEqual(parseAppRoute('/'), { kind: 'home' });
   assert.deepEqual(parseAppRoute('/signin'), { kind: 'auth', mode: 'signin' });
   assert.deepEqual(parseAppRoute('/signup'), { kind: 'auth', mode: 'signup' });
+  assert.deepEqual(parseAppRoute('/terms'), { kind: 'legal', page: 'terms' });
+  assert.deepEqual(parseAppRoute('/privacy'), { kind: 'legal', page: 'privacy' });
+  assert.deepEqual(parseAppRoute('/dmca'), { kind: 'legal', page: 'dmca' });
+  assert.deepEqual(parseAppRoute('/copyright'), { kind: 'legal', page: 'dmca' });
+  assert.deepEqual(parseAppRoute('/refunds'), { kind: 'legal', page: 'refunds' });
   assert.deepEqual(parseAppRoute('/library'), { kind: 'workspace', tab: 'library' });
   assert.deepEqual(parseAppRoute('/studio'), {
     kind: 'workspace',
@@ -75,5 +81,7 @@ test('buildWorkspacePath encodes ids and hides local-draft ids', () => {
     '/channel/other-2'
   );
   assert.equal(buildAppPath({ kind: 'auth', mode: 'signup' }), '/signup');
+  assert.equal(buildAppPath({ kind: 'legal', page: 'terms' }), '/terms');
+  assert.equal(buildAppPath({ kind: 'legal', page: 'dmca' }), '/dmca');
   assert.equal(buildAppPath({ kind: 'home' }), '/');
 });

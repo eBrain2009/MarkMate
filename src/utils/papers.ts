@@ -9,7 +9,6 @@ import { sanitizeGraphSpec } from './graphMath.ts';
 export const EXAM_BOARDS: readonly ExamBoard[] = [
   'Cambridge CAIE',
   'Edexcel',
-  'AQA',
   'OCR',
   'IB',
   'WJEC',
@@ -170,8 +169,6 @@ export function inferPaperMetadataFromFilename(
   let board: ExamBoard = 'Cambridge CAIE';
   if (/\bedexcel\b|\bw(?:ph|ma|ch|bi|ec)\d+|\b9ma\d|\b4ma\d|\bias\b/i.test(lower)) {
     board = 'Edexcel';
-  } else if (/\baqa\b/i.test(lower)) {
-    board = 'AQA';
   } else if (/\bocr\b/i.test(lower)) {
     board = 'OCR';
   } else if (/\bib\b|\bbaccalaureate\b/i.test(lower)) {

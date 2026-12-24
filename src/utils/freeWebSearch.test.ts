@@ -12,13 +12,13 @@ import {
 } from './freeWebSearch.ts';
 
 test('decodeBingRedirectUrl extracts and sanitizes base64 destination URLs', () => {
-  const encoded = Buffer.from('https://www.aqa.org.uk/find-past-papers-and-mark-schemes').toString(
+  const encoded = Buffer.from('https://www.ocr.org.uk/qualifications/past-paper-finder/').toString(
     'base64'
   );
   const bingHref = `https://www.bing.com/ck/a?!&amp;&amp;u=a1${encoded}&amp;ntb=1`;
   assert.equal(
     decodeBingRedirectUrl(bingHref),
-    'https://www.aqa.org.uk/find-past-papers-and-mark-schemes'
+    'https://www.ocr.org.uk/qualifications/past-paper-finder/'
   );
 });
 
@@ -190,7 +190,7 @@ test('searchFreeWeb falls back to Bing/Wikipedia when Tavily returns non-OK', as
     }
     if (url.includes('bing.com/search')) {
       return new Response(
-        `<li class="b_algo"><h2><a href="https://www.aqa.org.uk/subjects/mathematics">AQA Mathematics Past Papers</a></h2><div class="b_caption"><p>Official AQA Mathematics mark scheme resources.</p></div></li>`,
+        `<li class="b_algo"><h2><a href="https://www.ocr.org.uk/qualifications/as-and-a-level/mathematics-a-h240/">OCR Mathematics Past Papers</a></h2><div class="b_caption"><p>Official OCR Mathematics mark scheme resources.</p></div></li>`,
         { status: 200 }
       );
     }
@@ -199,13 +199,13 @@ test('searchFreeWeb falls back to Bing/Wikipedia when Tavily returns non-OK', as
 
   try {
     const res = await searchFreeWeb({
-      query: 'AQA Mathematics mark scheme',
-      keywords: ['AQA', 'Mathematics'],
+      query: 'OCR Mathematics mark scheme',
+      keywords: ['OCR', 'Mathematics'],
       tavilyApiKey: 'tvly-test-key-123',
     });
     assert.equal(res.hits.length, 1);
     assert.equal(res.hits[0].provider, 'bing');
-    assert.match(res.sources[0].uri, /aqa\.org\.uk/);
+    assert.match(res.sources[0].uri, /ocr\.org\.uk/);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -1,5 +1,6 @@
 import {
   ArrowUpRight,
+  Flag,
   Globe,
   Heart,
   Lock,
@@ -20,6 +21,7 @@ interface LibraryViewProps {
   onToggleLike: (paper: PastPaper) => Promise<void>;
   onToggleShare: (paperId: string, nextShared: boolean) => Promise<void>;
   onGoToUpload: () => void;
+  onReportPaper?: (paper: PastPaper) => void;
 }
 
 export function LibraryView({
@@ -31,6 +33,7 @@ export function LibraryView({
   onToggleLike,
   onToggleShare,
   onGoToUpload,
+  onReportPaper,
 }: LibraryViewProps) {
   const [selectedBoard, setSelectedBoard] = useState<ExamBoard | 'All'>('All');
   const [query, setQuery] = useState('');
@@ -81,12 +84,12 @@ export function LibraryView({
           <span className="inline-flex items-center gap-1">
             <InkTick size={16} />
             <MessyNote tone="green" rotate={-3} className="text-2xl">
-              all boards!
+              all 5 boards!
             </MessyNote>
           </span>
         </div>
         <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-          Browse Cambridge CAIE, Edexcel, AQA, OCR, IB, and WJEC papers shared
+          Browse Cambridge CAIE, Edexcel, OCR, IB, and WJEC papers shared
           by students and tutors, or open any script to generate AI examiner
           annotations.
         </p>
@@ -396,6 +399,19 @@ export function LibraryView({
                         {paper.commentCount ?? 0}
                       </span>
                     </button>
+
+                    {onReportPaper && (
+                      <button
+                        type="button"
+                        onClick={() => onReportPaper(paper)}
+                        aria-label={`Report or request takedown for ${paper.title}`}
+                        title="Report / Takedown"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-red-700 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="hidden sm:inline">Report</span>
+                      </button>
+                    )}
                   </div>
 
                   <button

@@ -9,6 +9,7 @@ import {
   Download,
   ExternalLink,
   FileDown,
+  Flag,
   Heart,
   Layers,
   Loader2,
@@ -69,6 +70,7 @@ import {
   getRemainingChecks,
   isPaidPlan,
 } from '../utils/quota';
+import { AI_ACCURACY_DISCLAIMER } from '../utils/compliance';
 import { ExportPdfModal } from './ExportPdfModal';
 
 interface StudioViewProps {
@@ -86,6 +88,7 @@ interface StudioViewProps {
   onGoToLibrary: () => void;
   onGoToBilling: () => void;
   onRequireAuth: () => void;
+  onReportPaper?: (paper: PastPaper) => void;
 }
 
 type StudioViewMode = 'annotated' | 'split' | 'original';
@@ -184,6 +187,7 @@ export function StudioView({
   onGoToLibrary,
   onGoToBilling,
   onRequireAuth,
+  onReportPaper,
 }: StudioViewProps) {
   const [selectedPageNum, setSelectedPageNum] = useState<number>(1);
   const [viewMode, setViewMode] = useState<StudioViewMode>('annotated');
@@ -1428,6 +1432,19 @@ export function StudioView({
                 <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="font-mono tabular-nums">{comments.length}</span>
               </button>
+
+              {!isLocalDraftPaperId(paper.id) && onReportPaper && (
+                <button
+                  type="button"
+                  onClick={() => onReportPaper(paper)}
+                  aria-label={`Report or request takedown for ${paper.title}`}
+                  title="Report / Takedown"
+                  className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-red-700 transition-colors"
+                >
+                  <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Report / Takedown</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1729,6 +1746,10 @@ export function StudioView({
                   </p>
                 </div>
               )}
+
+              <p className="text-[11px] text-slate-500 leading-snug pt-0.5">
+                {AI_ACCURACY_DISCLAIMER}
+              </p>
             </div>
           </div>
 

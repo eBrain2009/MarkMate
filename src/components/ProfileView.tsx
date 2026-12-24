@@ -5,6 +5,7 @@ import {
   Check,
   Edit3,
   FileUp,
+  Flag,
   Globe,
   Heart,
   Lock,
@@ -42,6 +43,7 @@ interface ProfileViewProps {
   onToggleShare: (paperId: string, nextShared: boolean) => Promise<void>;
   onBackToLibrary: () => void;
   onGoToUpload: () => void;
+  onReportPaper?: (paper: PastPaper) => void;
 }
 
 export function ProfileView({
@@ -53,6 +55,7 @@ export function ProfileView({
   onToggleShare,
   onBackToLibrary,
   onGoToUpload,
+  onReportPaper,
 }: ProfileViewProps) {
   const isSelf = Boolean(currentUser && currentUser.uid === profileUserId);
 
@@ -683,6 +686,19 @@ export function ProfileView({
                           {commentCount}
                         </span>
                       </button>
+
+                      {onReportPaper && !(isSelf && currentUser && paper.ownerId === currentUser.uid) && (
+                        <button
+                          type="button"
+                          onClick={() => onReportPaper(paper)}
+                          aria-label={`Report or request takedown for ${paper.title}`}
+                          title="Report / Takedown"
+                          className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-red-700 transition-colors"
+                        >
+                          <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Report</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

@@ -37,7 +37,7 @@ service cloud.firestore {
     }
 
     function isValidBoard(board) {
-      return board in ['Cambridge CAIE', 'Edexcel', 'AQA', 'OCR', 'IB', 'WJEC'];
+      return board in ['Cambridge CAIE', 'Edexcel', 'OCR', 'IB', 'WJEC'];
     }
 
     // Validation Blueprint: UserProfile

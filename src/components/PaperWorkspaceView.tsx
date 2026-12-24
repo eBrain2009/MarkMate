@@ -3,9 +3,11 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Camera,
   Check,
   ClipboardCheck,
   FileText,
+  Flag,
   FolderOpen,
   Loader2,
   LogIn,
@@ -36,17 +38,22 @@ import {
   isLocalDraftPaperId,
   LOCAL_DRAFT_PREFIX,
   normalizePaperCode,
+  type InferredPaperMetadata,
 } from '../utils/papers';
+import { RIGHTS_CONFIRMATION_LABEL } from '../utils/compliance';
 import {
   extractPdfToImages,
   MAX_PDF_PAGES,
   rasterizeImageToPngDataUrl,
 } from '../utils/pdfExtractor';
+import type { PhotoQueueItem } from '../utils/photoUpload';
+import type { LegalPageId } from '../utils/routing';
 import {
   createBlankWorksheetDataUrl,
   type PageGuidePattern,
   type SolvePageItem,
 } from '../utils/solvingEditor';
+import { PhotoUploadPanel } from './PhotoUploadPanel';
 import { ReadWriteDocView } from './ReadWriteDocView';
 import {
   getImageDimensions,
@@ -63,6 +70,7 @@ import {
 
 export type WorkspacePaperMode = 'solve' | 'check';
 type StudioScreenMode = 'hub' | WorkspacePaperMode;
+type UploadSourceTab = 'pdf' | 'photo';
 
 interface PaperWorkspaceViewProps {
   user: User | null;
@@ -85,6 +93,8 @@ interface PaperWorkspaceViewProps {
   onGoToLibrary: () => void;
   onGoToBilling: () => void;
   onRequireAuth: () => void;
+  onOpenLegalPage?: (page: LegalPageId) => void;
+  onReportPaper?: (paper: PastPaper) => void;
 }
 
 export function PaperWorkspaceView({
@@ -108,11 +118,15 @@ export function PaperWorkspaceView({
   onGoToLibrary,
   onGoToBilling,
   onRequireAuth,
+  onOpenLegalPage,
+  onReportPaper,
 }: PaperWorkspaceViewProps) {
   const [showPicker, setShowPicker] = useState<boolean>(
     defaultShowPicker || !selectedPaper
   );
   const [screenMode, setScreenMode] = useState<StudioScreenMode>('hub');
+  const [uploadTab, setUploadTab] = useState<UploadSourceTab>('pdf');
+  const [rightsConfirmed, setRightsConfirmed] = useState(false);
   const [localDraft, setLocalDraft] = useState<PastPaper | null>(null);
   const [solvePaperData, setSolvePaperData] =
     useState<EmbeddedSolvePaperInput | null>(null);
@@ -253,6 +267,13 @@ export function PaperWorkspaceView({
   }, [showPicker, screenMode, activePaper, solvePaperData, buildEmbeddedSolveData]);
 
   async function handlePdfFile(file: File) {
+    if (!rightsConfirmed) {
+      setWorkspaceError(
+        'Please confirm you own this file or have permission to upload it before opening a PDF.'
+      );
+      return;
+    }
+
     if (
       file.type !== 'application/pdf' &&
       !file.name.toLowerCase().endsWith('.pdf')
@@ -342,6 +363,70 @@ export function PaperWorkspaceView({
       setLoadingPdf(false);
       setLoadProgress(null);
     }
+  }
+
+  function handleCreatePhotoPaper(params: {
+    photos: PhotoQueueItem[];
+    metadata: InferredPaperMetadata;
+    isCommunityShared: boolean;
+  }) {
+    if (!rightsConfirmed) {
+      setWorkspaceError(
+        'Please confirm you own these photos or have permission to upload them.'
+      );
+      return;
+    }
+    if (params.photos.length === 0) return;
+
+    setWorkspaceError(null);
+    setWorkspaceNotice(null);
+
+    const draftId = `${LOCAL_DRAFT_PREFIX}${Date.now()}`;
+    const draftPaper: PastPaper = {
+      id: draftId,
+      ownerId: user?.uid,
+      title: params.metadata.title,
+      board: params.metadata.board,
+      subject: params.metadata.subject,
+      paperCode: params.metadata.paperCode,
+      session: params.metadata.session,
+      level: params.metadata.level,
+      sharedBy: defaultAuthor,
+      isCommunityShared: Boolean(params.isCommunityShared),
+      createdAt: new Date().toISOString(),
+      totalMarks: params.metadata.totalMarks,
+      checkCount: 0,
+      pages: params.photos.map((photo, idx) => ({
+        pageNumber: idx + 1,
+        originalImageUrl: photo.imageDataUrl,
+        thumbnailDataUrl: photo.thumbnailDataUrl,
+        annotations: [],
+        criteria: [],
+      })),
+    };
+
+    setLocalDraft(draftPaper);
+    setSolvePaperData({
+      paperKey: `${draftId}::init`,
+      title: draftPaper.title,
+      board: draftPaper.board,
+      subject: draftPaper.subject,
+      paperCode: draftPaper.paperCode,
+      session: draftPaper.session,
+      level: draftPaper.level,
+      totalMarks: draftPaper.totalMarks,
+      pages: params.photos.map((photo, idx) => ({
+        pageNumber: idx + 1,
+        imageDataUrl: photo.imageDataUrl,
+        width: photo.width,
+        height: photo.height,
+        guide: 'none',
+      })),
+    });
+    setHasUnsavedSolveEdits(false);
+    setShowPicker(false);
+    setShowDetails(false);
+    setScreenMode('hub');
   }
 
   function handleStartBlankSheet(guide: PageGuidePattern) {
@@ -681,68 +766,185 @@ export function PaperWorkspaceView({
           )}
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-            {/* Primary PDF Dropzone + Instant Blank Sheets */}
+            {/* Primary PDF / Photo Upload Card + Instant Blank Sheets */}
             <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 space-y-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              {/* Upload Source Switcher: PDF | Scan / Upload Photos */}
               <div
-                onDragOver={(e: DragEvent<HTMLDivElement>) => {
-                  e.preventDefault();
-                  setIsDragOver(true);
-                }}
-                onDragLeave={() => setIsDragOver(false)}
-                onDrop={(e: DragEvent<HTMLDivElement>) => {
-                  e.preventDefault();
-                  setIsDragOver(false);
-                  const file = e.dataTransfer.files?.[0];
-                  if (file) void handlePdfFile(file);
-                }}
-                onClick={() => !loadingPdf && fileInputRef.current?.click()}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    if (!loadingPdf) fileInputRef.current?.click();
-                  }
-                }}
-                className={`group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-10 sm:px-6 sm:py-14 text-center transition-all ${
-                  isDragOver
-                    ? 'border-blue-700 bg-blue-50/70'
-                    : 'border-slate-300 bg-slate-50/80 hover:border-blue-700 hover:bg-blue-50/30 hover:shadow-[0_6px_24px_-12px_rgba(29,78,216,0.18)]'
-                }`}
+                role="tablist"
+                aria-label="Choose upload format"
+                className="studio-toolbar-track grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70"
               >
-                {loadingPdf ? (
-                  <>
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-800">
-                      <Loader2
-                        className="h-6 w-6 animate-spin"
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <p className="mt-3.5 font-display text-sm font-semibold text-slate-900">
-                      Opening PDF in Paper Studio...
-                    </p>
-                    {loadProgress && (
-                      <p className="mt-1 text-xs font-mono tabular-nums text-slate-600">
-                        Page {loadProgress.current} of {loadProgress.total}
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-800 ring-1 ring-blue-100 transition-transform duration-150 group-hover:-translate-y-0.5">
-                      <Upload className="h-5 w-5" aria-hidden="true" />
-                    </div>
-                    <p className="mt-4 font-display text-base font-semibold tracking-tight text-slate-900">
-                      Drop a PDF past paper here or click to browse
-                    </p>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-500 max-w-md">
-                      Opens instantly (up to {MAX_PDF_PAGES} pages) — choose
-                      Read &amp; Write for continuous scrolling or AI Check for
-                      mark-scheme grading.
-                    </p>
-                  </>
-                )}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={uploadTab === 'pdf'}
+                  data-testid="upload-tab-pdf"
+                  onClick={() => {
+                    setUploadTab('pdf');
+                    setWorkspaceError(null);
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+                    uploadTab === 'pdf'
+                      ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Upload PDF</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={uploadTab === 'photo'}
+                  data-testid="upload-tab-photo"
+                  onClick={() => {
+                    setUploadTab('photo');
+                    setWorkspaceError(null);
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+                    uploadTab === 'photo'
+                      ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Scan / Upload Photos</span>
+                </button>
               </div>
+
+              {uploadTab === 'pdf' ? (
+                <div className="space-y-4">
+                  <div
+                    onDragOver={(e: DragEvent<HTMLDivElement>) => {
+                      e.preventDefault();
+                      setIsDragOver(true);
+                    }}
+                    onDragLeave={() => setIsDragOver(false)}
+                    onDrop={(e: DragEvent<HTMLDivElement>) => {
+                      e.preventDefault();
+                      setIsDragOver(false);
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) void handlePdfFile(file);
+                    }}
+                    onClick={() => {
+                      if (loadingPdf) return;
+                      if (!rightsConfirmed) {
+                        setWorkspaceError(
+                          'Please confirm the rights checkbox below before choosing or dropping a PDF.'
+                        );
+                        return;
+                      }
+                      fileInputRef.current?.click();
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (loadingPdf) return;
+                        if (!rightsConfirmed) {
+                          setWorkspaceError(
+                            'Please confirm the rights checkbox below before choosing or dropping a PDF.'
+                          );
+                          return;
+                        }
+                        fileInputRef.current?.click();
+                      }
+                    }}
+                    className={`group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-9 sm:px-6 sm:py-12 text-center transition-all ${
+                      isDragOver
+                        ? 'border-blue-700 bg-blue-50/70'
+                        : 'border-slate-300 bg-slate-50/80 hover:border-blue-700 hover:bg-blue-50/30 hover:shadow-[0_6px_24px_-12px_rgba(29,78,216,0.18)]'
+                    }`}
+                  >
+                    {loadingPdf ? (
+                      <>
+                        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-800">
+                          <Loader2
+                            className="h-6 w-6 animate-spin"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <p className="mt-3.5 font-display text-sm font-semibold text-slate-900">
+                          Opening PDF in Paper Studio...
+                        </p>
+                        {loadProgress && (
+                          <p className="mt-1 text-xs font-mono tabular-nums text-slate-600">
+                            Page {loadProgress.current} of {loadProgress.total}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-800 ring-1 ring-blue-100 transition-transform duration-150 group-hover:-translate-y-0.5">
+                          <Upload className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                        <p className="mt-4 font-display text-base font-semibold tracking-tight text-slate-900">
+                          Drop a PDF past paper here or click to browse
+                        </p>
+                        <p className="mt-1.5 text-xs leading-relaxed text-slate-500 max-w-md">
+                          Opens privately by default (up to {MAX_PDF_PAGES} pages) — choose
+                          Read &amp; Write for continuous scrolling or AI Check for
+                          mark-scheme grading.
+                        </p>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Required Unchecked Rights Confirmation Checkbox */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rightsConfirmed}
+                        onChange={(e) => {
+                          setRightsConfirmed(e.target.checked);
+                          if (e.target.checked) setWorkspaceError(null);
+                        }}
+                        data-testid="pdf-rights-checkbox"
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-800 focus:ring-blue-800 shrink-0"
+                      />
+                      <span className="leading-relaxed">
+                        {RIGHTS_CONFIRMATION_LABEL}{' '}
+                        {onOpenLegalPage && (
+                          <span className="inline-flex items-center gap-2 ml-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                onOpenLegalPage('terms');
+                              }}
+                              className="font-semibold text-blue-800 hover:underline"
+                            >
+                              Terms
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                onOpenLegalPage('dmca');
+                              }}
+                              className="font-semibold text-blue-800 hover:underline"
+                            >
+                              Copyright Policy
+                            </button>
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <PhotoUploadPanel
+                  rightsConfirmed={rightsConfirmed}
+                  onChangeRightsConfirmed={(next) => {
+                    setRightsConfirmed(next);
+                    if (next) setWorkspaceError(null);
+                  }}
+                  onOpenLegalPage={(p) => onOpenLegalPage?.(p)}
+                  onCreatePhotoPaper={handleCreatePhotoPaper}
+                />
+              )}
 
               <div className="border-t border-slate-100 pt-4">
                 <p className="text-xs font-semibold text-slate-900 mb-2.5">
@@ -956,8 +1158,20 @@ export function PaperWorkspaceView({
                 </div>
               )}
 
-              {/* Right: Open New PDF + Save to Library */}
+              {/* Right: Report (if saved) + Open New PDF + Save to Library */}
               <div className="flex flex-wrap items-center justify-between xl:justify-end gap-2.5 shrink-0">
+                {!isLocalDraftPaperId(activePaper.id) && onReportPaper && (
+                  <button
+                    type="button"
+                    onClick={() => onReportPaper(activePaper)}
+                    aria-label={`Report or request takedown for ${activePaper.title}`}
+                    className="inline-flex min-h-[36px] xl:min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-red-50 hover:border-red-200 hover:text-red-700 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Report</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1123,19 +1337,43 @@ export function PaperWorkspaceView({
                   </div>
                 </div>
 
-                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={activePaper.isCommunityShared}
-                    onChange={(e) =>
-                      updateDraftField('isCommunityShared', e.target.checked)
-                    }
-                    className="h-4 w-4 rounded border-slate-300 text-blue-800 focus:ring-blue-800"
-                  />
-                  <span>
-                    Share paper in the public Community Library when saved
-                  </span>
-                </label>
+                <div className="space-y-2 border-t border-slate-100 pt-2.5">
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={activePaper.isCommunityShared}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        if (next && !rightsConfirmed) {
+                          setWorkspaceError(
+                            'Please confirm you own this file or have the right to share it before publishing to the Shared Library.'
+                          );
+                          return;
+                        }
+                        updateDraftField('isCommunityShared', next);
+                      }}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-800 focus:ring-blue-800"
+                    />
+                    <span>
+                      Share paper in the public Community Library when saved
+                    </span>
+                  </label>
+
+                  {!rightsConfirmed && (
+                    <label className="flex items-start gap-2 text-[11px] text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rightsConfirmed}
+                        onChange={(e) => {
+                          setRightsConfirmed(e.target.checked);
+                          if (e.target.checked) setWorkspaceError(null);
+                        }}
+                        className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-blue-800 focus:ring-blue-800 shrink-0"
+                      />
+                      <span>{RIGHTS_CONFIRMATION_LABEL}</span>
+                    </label>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1301,6 +1539,7 @@ export function PaperWorkspaceView({
               onGoToLibrary={onGoToLibrary}
               onGoToBilling={onGoToBilling}
               onRequireAuth={onRequireAuth}
+              onReportPaper={onReportPaper}
             />
           )}
         </>

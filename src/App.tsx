@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthPage } from './components/AuthPage';
 import { HistoryAnalyticsView } from './components/HistoryAnalyticsView';
 import { LandingPage } from './components/LandingPage';
+import { LegalPagesView } from './components/LegalPagesView';
 import { LibraryView } from './components/LibraryView';
 import { MarkMateMark } from './components/MarkMateLogo';
 import { PaperWorkspaceView } from './components/PaperWorkspaceView';
 import { ProfileView } from './components/ProfileView';
+import { ReportPaperModal } from './components/ReportPaperModal';
 import { Sidebar, type WorkspaceTab } from './components/Sidebar';
 import {
   SubscriptionView,
@@ -31,12 +33,14 @@ import type {
   SubscriptionState,
 } from './types';
 import { parseApiJsonResponse } from './utils/apiResponse';
+import { NON_AFFILIATION_DISCLAIMER } from './utils/compliance';
 import { parseDodoReturnParams } from './utils/dodoValidation';
 import { FREE_PREVIEW_LIMIT } from './utils/quota';
 import {
   buildAppPath,
   buildWorkspacePath,
   parseAppRoute,
+  type LegalPageId,
 } from './utils/routing';
 import {
   applyThemeToDocument,
@@ -96,6 +100,10 @@ export default function App() {
   const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>(
     initialRoute.kind === 'auth' ? initialRoute.mode : 'signin'
   );
+  const [legalPage, setLegalPage] = useState<LegalPageId | null>(
+    initialRoute.kind === 'legal' ? initialRoute.page : null
+  );
+  const [reportingPaper, setReportingPaper] = useState<PastPaper | null>(null);
   const [verificationTick, setVerificationTick] = useState(0);
   const [theme, setTheme] = useState<ThemeMode>(getInitialBrowserTheme);
 
@@ -254,29 +262,34 @@ export default function App() {
     const onPopState = () => {
       const route = parseAppRoute(window.location.pathname);
       isPoppingHistoryRef.current = true;
-      if (route.kind === 'home') {
-        if (user?.emailVerified) {
-          setExplorePublic(true);
-          setActiveTab('library');
-        } else {
-          setExplorePublic(false);
-          setUnauthView('landing');
-        }
-      } else if (route.kind === 'auth') {
-        setExplorePublic(false);
-        setAuthInitialMode(route.mode);
-        setUnauthView('auth');
+      if (route.kind === 'legal') {
+        setLegalPage(route.page);
       } else {
-        setExplorePublic(true);
-        setActiveTab(route.tab);
-        if (route.tab === 'studio') {
-          setSelectedPaperId(route.paperId ?? null);
-          setStudioStartInPicker(!route.paperId);
-          if (route.paperId) {
-            setOpenPaperNonce((n) => n + 1);
+        setLegalPage(null);
+        if (route.kind === 'home') {
+          if (user?.emailVerified) {
+            setExplorePublic(true);
+            setActiveTab('library');
+          } else {
+            setExplorePublic(false);
+            setUnauthView('landing');
           }
-        } else if (route.tab === 'profile') {
-          setSelectedProfileUid(route.profileUid ?? null);
+        } else if (route.kind === 'auth') {
+          setExplorePublic(false);
+          setAuthInitialMode(route.mode);
+          setUnauthView('auth');
+        } else {
+          setExplorePublic(true);
+          setActiveTab(route.tab);
+          if (route.tab === 'studio') {
+            setSelectedPaperId(route.paperId ?? null);
+            setStudioStartInPicker(!route.paperId);
+            if (route.paperId) {
+              setOpenPaperNonce((n) => n + 1);
+            }
+          } else if (route.tab === 'profile') {
+            setSelectedProfileUid(route.profileUid ?? null);
+          }
         }
       }
       window.setTimeout(() => {
@@ -298,27 +311,30 @@ export default function App() {
       search.includes('session_id=');
     if (hasDodoParams) return;
 
-    const targetPath = inWorkspace
-      ? buildWorkspacePath(activeTab, {
-          paperId: selectedPaperId,
-          profileUid: selectedProfileUid,
-          currentUserUid: user?.emailVerified ? user.uid : null,
-        })
-      : buildAppPath(
-          unauthView === 'auth'
-            ? { kind: 'auth', mode: authInitialMode }
-            : { kind: 'home' }
-        );
+    const targetPath = legalPage
+      ? buildAppPath({ kind: 'legal', page: legalPage })
+      : inWorkspace
+        ? buildWorkspacePath(activeTab, {
+            paperId: selectedPaperId,
+            profileUid: selectedProfileUid,
+            currentUserUid: user?.emailVerified ? user.uid : null,
+          })
+        : buildAppPath(
+            unauthView === 'auth'
+              ? { kind: 'auth', mode: authInitialMode }
+              : { kind: 'home' }
+          );
 
     if (window.location.pathname !== targetPath) {
       const nextUrl =
         targetPath === '/library' && search.includes('browse=1')
           ? targetPath
-          : `${targetPath}${window.location.pathname === '/' && !inWorkspace ? search : ''}`;
+          : `${targetPath}${window.location.pathname === '/' && !inWorkspace && !legalPage ? search : ''}`;
       window.history.pushState({}, '', nextUrl);
     }
   }, [
     authReady,
+    legalPage,
     inWorkspace,
     activeTab,
     selectedPaperId,
@@ -671,6 +687,22 @@ export default function App() {
     </div>
   );
 
+  if (legalPage) {
+    return (
+      <>
+        {previewBanner}
+        <LegalPagesView
+          activePage={legalPage}
+          onSelectPage={setLegalPage}
+          onBack={() => setLegalPage(null)}
+          backLabel={inWorkspace ? 'Back to Workspace' : 'Back to Home'}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+        />
+      </>
+    );
+  }
+
   // Show LandingPage by default when signed out; open AuthPage for Sign In / Sign Up or email verification
   if (!inWorkspace) {
     if (unauthView === 'landing' && !(user && !user.emailVerified)) {
@@ -681,6 +713,7 @@ export default function App() {
             onSignIn={() => openAuth('signin')}
             onStartFree={() => openAuth('signup')}
             onBrowseLibrary={() => setExplorePublic(true)}
+            onOpenLegalPage={setLegalPage}
             theme={theme}
             onToggleTheme={handleToggleTheme}
           />
@@ -696,6 +729,7 @@ export default function App() {
           initialMode={authInitialMode}
           onBackToHome={() => setUnauthView('landing')}
           onExplorePublic={() => setExplorePublic(true)}
+          onOpenLegalPage={setLegalPage}
           onVerificationRefreshed={handleVerificationRefreshed}
           theme={theme}
           onToggleTheme={handleToggleTheme}
@@ -776,6 +810,7 @@ export default function App() {
               onToggleLike={handleToggleLike}
               onToggleShare={handleToggleShare}
               onGoToUpload={handleOpenUploadPicker}
+              onReportPaper={setReportingPaper}
             />
           )}
 
@@ -804,6 +839,8 @@ export default function App() {
               onGoToLibrary={() => setActiveTab('library')}
               onGoToBilling={() => setActiveTab('billing')}
               onRequireAuth={() => openAuth('signin')}
+              onOpenLegalPage={setLegalPage}
+              onReportPaper={setReportingPaper}
             />
           )}
 
@@ -829,6 +866,7 @@ export default function App() {
               onToggleShare={handleToggleShare}
               onBackToLibrary={() => setActiveTab('library')}
               onGoToUpload={handleOpenUploadPicker}
+              onReportPaper={setReportingPaper}
             />
           )}
 
@@ -843,9 +881,63 @@ export default function App() {
               onRequireAuth={() => openAuth('signin')}
             />
           )}
+
+          <footer className="mt-12 border-t border-slate-200 pt-5 text-[11px] text-slate-500 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('library')}
+                  className="hover:text-slate-900 hover:underline"
+                >
+                  Boards
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLegalPage('terms')}
+                  className="hover:text-slate-900 hover:underline"
+                >
+                  Terms
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLegalPage('privacy')}
+                  className="hover:text-slate-900 hover:underline"
+                >
+                  Privacy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLegalPage('dmca')}
+                  className="hover:text-slate-900 hover:underline"
+                >
+                  Copyright / DMCA
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLegalPage('refunds')}
+                  className="hover:text-slate-900 hover:underline"
+                >
+                  Refunds
+                </button>
+              </div>
+              <span>© 2026 MarkMate</span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-400">
+              {NON_AFFILIATION_DISCLAIMER}
+            </p>
+          </footer>
         </main>
         </div>
       </div>
+
+      {reportingPaper && (
+        <ReportPaperModal
+          paper={reportingPaper}
+          onClose={() => setReportingPaper(null)}
+          onOpenDmcaPage={() => setLegalPage('dmca')}
+        />
+      )}
     </div>
   );
 }

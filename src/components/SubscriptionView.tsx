@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   CreditCard,
   ExternalLink,
+  FileCheck2,
   Info,
   Loader2,
   LogIn,
@@ -555,7 +556,7 @@ export function SubscriptionView({
               <div className="flex items-center justify-between gap-3 py-2.5">
                 <dt className="text-slate-600 shrink-0">Live web mark scheme search</dt>
                 <dd className="font-medium text-slate-900 text-right whitespace-nowrap text-xs sm:text-sm">
-                  CAIE, Edexcel, AQA, OCR, IB, WJEC
+                  CAIE, Edexcel, OCR, IB, WJEC
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-3 py-2.5">
@@ -807,31 +808,34 @@ export function SubscriptionView({
           </span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
-              <tr>
-                <th className="px-5 py-3">Paper</th>
-                <th className="px-4 py-3">Board</th>
-                <th className="px-4 py-3">Code</th>
-                <th className="px-4 py-3 text-right">Page</th>
-                <th className="px-4 py-3 text-right">Mark Score</th>
-                <th className="px-4 py-3 text-right">Sources</th>
-                <th className="px-5 py-3 text-right">Checked</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {subscription.ledger.length === 0 ? (
+        {subscription.ledger.length === 0 ? (
+          <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-500">
+              <FileCheck2 className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <h3 className="mt-3 font-display text-sm font-semibold text-slate-900">
+              No Stable checks recorded this cycle
+            </h3>
+            <p className="mt-1 max-w-md text-xs text-slate-500 leading-relaxed">
+              Preview mode is always free and never consumes credits. When you run Stable checks at {formatUsd(COST_PER_PAGE_USD)} per page, each page entry appears here.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
                 <tr>
-                  <td
-                    colSpan={7}
-                    className="px-5 py-8 text-center text-xs text-slate-500"
-                  >
-                    No checks consumed yet in this billing cycle.
-                  </td>
+                  <th className="px-5 py-3">Paper</th>
+                  <th className="px-4 py-3">Board</th>
+                  <th className="px-4 py-3">Code</th>
+                  <th className="px-4 py-3 text-right">Page</th>
+                  <th className="px-4 py-3 text-right">Mark Score</th>
+                  <th className="px-4 py-3 text-right">Sources</th>
+                  <th className="px-5 py-3 text-right">Checked</th>
                 </tr>
-              ) : (
-                subscription.ledger.map((entry) => (
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {subscription.ledger.map((entry) => (
                   <tr key={entry.id} className="hover:bg-slate-50/70">
                     <td className="px-5 py-3 font-medium text-slate-900">
                       {entry.paperTitle}
@@ -857,11 +861,11 @@ export function SubscriptionView({
                       })}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </section>
   );

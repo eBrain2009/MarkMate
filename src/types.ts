@@ -1,7 +1,6 @@
 export type ExamBoard =
   | 'Cambridge CAIE'
   | 'Edexcel'
-  | 'AQA'
   | 'OCR'
   | 'IB'
   | 'WJEC';

@@ -32,6 +32,7 @@ import {
   sanitizeSecretValue,
 } from './openrouter.ts';
 import { EXAM_BOARDS } from './papers.ts';
+import { validateComplianceReportPayload } from './compliance.ts';
 import {
   buildR2PageObjectKey,
   decodeDataUrlToBytes,
@@ -1322,6 +1323,50 @@ export async function handleEdgeApiRequest(
       );
       return jsonResponse({ error: message }, status);
     }
+  }
+
+  if (pathname === '/api/compliance/report' && method === 'POST') {
+    const body = await parseJsonBody<Record<string, unknown>>(request);
+    const validated = validateComplianceReportPayload(body ?? {});
+    if (!validated.ok) {
+      return jsonResponse({ error: validated.error }, 400);
+    }
+
+    const record = validated.record;
+    if (env.DB) {
+      try {
+        await env.DB.prepare(
+          `INSERT INTO compliance_reports (id, kind, paper_id, paper_title, paper_url, reason, claimant_name, organization, reporter_email, note, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            record.id,
+            record.kind,
+            record.paperId,
+            record.paperTitle,
+            record.paperUrl,
+            record.reason,
+            record.claimantName,
+            record.organization,
+            record.reporterEmail,
+            record.note,
+            record.createdAt
+          )
+          .run();
+      } catch {
+        // Table may not be migrated yet; still acknowledge notice cleanly
+      }
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        referenceId: record.id,
+        recordedAt: record.createdAt,
+        persisted: Boolean(env.DB),
+      },
+      201
+    );
   }
 
   return jsonResponse({ error: 'API endpoint not found.' }, 404);

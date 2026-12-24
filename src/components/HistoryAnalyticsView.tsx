@@ -42,7 +42,6 @@ const BOARD_FILTERS: ReadonlyArray<ExamBoard | 'All'> = [
   'All',
   'Cambridge CAIE',
   'Edexcel',
-  'AQA',
   'OCR',
   'IB',
   'WJEC',
@@ -438,16 +437,16 @@ export function HistoryAnalyticsView({
           <div
             role="tablist"
             aria-label="History scope"
-            className="grid grid-cols-2 sm:inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+            className="studio-toolbar-track grid grid-cols-2 sm:inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1"
           >
             <button
               type="button"
               role="tab"
               aria-selected={scope === 'mine'}
               onClick={() => setScope('mine')}
-              className={`min-h-[36px] sm:min-h-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] sm:min-h-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-all whitespace-nowrap ${
                 scope === 'mine'
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -458,9 +457,9 @@ export function HistoryAnalyticsView({
               role="tab"
               aria-selected={scope === 'all'}
               onClick={() => setScope('all')}
-              className={`min-h-[36px] sm:min-h-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] sm:min-h-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-all whitespace-nowrap ${
                 scope === 'all'
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -471,7 +470,7 @@ export function HistoryAnalyticsView({
           <div
             role="tablist"
             aria-label="Timeframe"
-            className="grid grid-cols-3 sm:inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+            className="studio-toolbar-track grid grid-cols-3 sm:inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1"
           >
             {(
               [
@@ -486,7 +485,7 @@ export function HistoryAnalyticsView({
                 role="tab"
                 aria-selected={timeframe === tf.id}
                 onClick={() => setTimeframe(tf.id)}
-                className={`min-h-[36px] sm:min-h-0 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`min-h-[36px] sm:min-h-0 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap ${
                   timeframe === tf.id
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -625,9 +624,9 @@ export function HistoryAnalyticsView({
       </div>
 
       {/* Main 12-Column Analytics Grid */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
         {/* Left 7 Cols: Trajectory + Mastery Breakdown */}
-        <div className="space-y-6 lg:col-span-7">
+        <div className="flex flex-col gap-6 lg:col-span-7">
           <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="mb-4 flex items-baseline justify-between gap-4">
               <div>
@@ -649,7 +648,7 @@ export function HistoryAnalyticsView({
             />
           </section>
 
-          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <section className="flex-1 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="mb-4 flex items-baseline justify-between gap-4">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -724,7 +723,7 @@ export function HistoryAnalyticsView({
         </div>
 
         {/* Right 5 Cols: Smart Revision Coach + Deduction Hotspots */}
-        <div className="space-y-6 lg:col-span-5">
+        <div className="flex flex-col gap-6 lg:col-span-5">
           <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="mb-4 flex items-center gap-2">
               <Compass className="h-4 w-4 text-blue-800" aria-hidden="true" />
@@ -779,7 +778,7 @@ export function HistoryAnalyticsView({
             </ul>
           </section>
 
-          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <section className="flex-1 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="mb-4 flex items-baseline justify-between gap-4">
               <div className="flex items-center gap-2">
                 <Lightbulb className="h-4 w-4 text-amber-700" aria-hidden="true" />

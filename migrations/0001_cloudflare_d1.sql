@@ -82,3 +82,21 @@ CREATE TABLE IF NOT EXISTS check_ledger (
 
 CREATE INDEX IF NOT EXISTS idx_ledger_user_checked
   ON check_ledger (user_id, checked_at DESC);
+
+CREATE TABLE IF NOT EXISTS compliance_reports (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  paper_id TEXT NOT NULL,
+  paper_title TEXT NOT NULL,
+  paper_url TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL,
+  claimant_name TEXT NOT NULL DEFAULT '',
+  organization TEXT NOT NULL DEFAULT '',
+  reporter_email TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_compliance_created
+  ON compliance_reports (created_at DESC);
+

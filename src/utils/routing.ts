@@ -1,8 +1,11 @@
 import type { WorkspaceTab } from '../components/Sidebar';
 
+export type LegalPageId = 'terms' | 'privacy' | 'dmca' | 'refunds';
+
 export type AppRoute =
   | { kind: 'home' }
   | { kind: 'auth'; mode: 'signin' | 'signup' }
+  | { kind: 'legal'; page: LegalPageId }
   | {
       kind: 'workspace';
       tab: WorkspaceTab;
@@ -41,6 +44,18 @@ export function parseAppRoute(pathname: string): AppRoute {
   }
   if (path === '/signup') {
     return { kind: 'auth', mode: 'signup' };
+  }
+  if (path === '/terms') {
+    return { kind: 'legal', page: 'terms' };
+  }
+  if (path === '/privacy') {
+    return { kind: 'legal', page: 'privacy' };
+  }
+  if (path === '/dmca' || path === '/copyright') {
+    return { kind: 'legal', page: 'dmca' };
+  }
+  if (path === '/refunds') {
+    return { kind: 'legal', page: 'refunds' };
   }
   if (path === '/library') {
     return { kind: 'workspace', tab: 'library' };
@@ -116,6 +131,9 @@ export function buildAppPath(
   if (route.kind === 'home') return '/';
   if (route.kind === 'auth') {
     return route.mode === 'signup' ? '/signup' : '/signin';
+  }
+  if (route.kind === 'legal') {
+    return `/${route.page}`;
   }
   return buildWorkspacePath(route.tab, {
     paperId: route.paperId,

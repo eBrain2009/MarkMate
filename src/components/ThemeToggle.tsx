@@ -21,9 +21,10 @@ export function ThemeToggle({
     return (
       <button
         type="button"
+        role="switch"
+        aria-checked={isDark}
         onClick={onToggle}
         aria-label={label}
-        aria-pressed={isDark}
         className={`flex w-full items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-800 ${className}`.trim()}
       >
         <span className="inline-flex items-center gap-2">
@@ -35,11 +36,20 @@ export function ThemeToggle({
           <span>Dark mode</span>
         </span>
         <span
-          className={`font-mono text-[10px] font-semibold uppercase tracking-wider ${
-            isDark ? 'text-white' : 'text-slate-500'
+          aria-hidden="true"
+          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+            isDark
+              ? 'border-white/30 bg-white'
+              : 'border-slate-300 bg-slate-200'
           }`}
         >
-          {isDark ? 'On' : 'Off'}
+          <span
+            className={`inline-block h-3.5 w-3.5 rounded-full shadow-xs transition-transform ${
+              isDark
+                ? 'translate-x-[18px] bg-black'
+                : 'translate-x-[2px] bg-white'
+            }`}
+          />
         </span>
       </button>
     );

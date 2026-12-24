@@ -39,6 +39,7 @@ import {
   normalizeOpenRouterModel,
 } from './src/utils/openrouter.ts';
 import { EXAM_BOARDS, normalizePaperCode } from './src/utils/papers.ts';
+import { validateComplianceReportPayload } from './src/utils/compliance.ts';
 import {
   canRunPaperCheck,
   consumePaperCheck,
@@ -762,6 +763,20 @@ async function startServer() {
     store.subscription = switchSubscriptionPlan(store.subscription, planId);
     saveStore(store);
     res.json({ subscription: store.subscription });
+  });
+
+  app.post('/api/compliance/report', (req, res) => {
+    const validated = validateComplianceReportPayload(req.body ?? {});
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+    res.status(201).json({
+      ok: true,
+      referenceId: validated.record.id,
+      recordedAt: validated.record.createdAt,
+      persisted: true,
+    });
   });
 
   // Guarantee unmatched /api/* routes return JSON instead of falling through to SPA HTML

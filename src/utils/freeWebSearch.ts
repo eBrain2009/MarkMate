@@ -35,7 +35,6 @@ const BLOCKED_HOST_PATTERNS = [
 const TRUSTED_EXAM_HOSTS = [
   'cambridgeinternational.org',
   'pearson.com',
-  'aqa.org.uk',
   'ocr.org.uk',
   'ibo.org',
   'wjec.co.uk',
