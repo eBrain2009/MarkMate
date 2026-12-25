@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createInkRng, planMarginNoteSlots } from './examinerCanvas.ts';
+import { createInkRng, getSeriesStroke, planMarginNoteSlots } from './examinerCanvas.ts';
 
 test('createInkRng is deterministic for the same seed and diverges across seeds', () => {
   const rngA = createInkRng('ann-1:tick:680:240');
@@ -53,4 +53,14 @@ test('planMarginNoteSlots pushes notes upward when near the bottom margin', () =
   assert.ok(b2.y + b2.height <= 900);
   assert.ok(b2.y >= b1.y + b1.height + 10);
   assert.ok(b1.y >= 100);
+});
+
+test('getSeriesStroke resolves all supported graph colors cleanly', () => {
+  assert.equal(getSeriesStroke('blue'), '#1d4ed8');
+  assert.equal(getSeriesStroke('green'), '#15803d');
+  assert.equal(getSeriesStroke('emerald'), '#15803d');
+  assert.equal(getSeriesStroke('amber'), '#b45309');
+  assert.equal(getSeriesStroke('slate'), '#334155');
+  assert.equal(getSeriesStroke('red'), '#dc2626');
+  assert.equal(getSeriesStroke(undefined, 2), '#1d4ed8');
 });

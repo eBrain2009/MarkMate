@@ -1,5 +1,10 @@
 import { PDFDocument, StandardFonts, rgb, type PDFPage } from 'pdf-lib';
-import type { ExaminerAnnotation, PaperPage, PastPaper } from '../types.ts';
+import type {
+  ExaminerAnnotation,
+  PaperComment,
+  PaperPage,
+  PastPaper,
+} from '../types.ts';
 
 export type PdfExportScope = 'all' | 'checked' | 'current';
 
@@ -10,7 +15,15 @@ export interface PdfExportOptions {
   includeCoverSummary?: boolean;
   includeCorrectionsLog?: boolean;
   includeMarkScheme?: boolean;
+  includeComments?: boolean;
   includeFooter?: boolean;
+  studentName?: string;
+}
+
+export interface PdfExportProgress {
+  stage: string;
+  current: number;
+  total: number;
 }
 
 export interface PaperTotals {
@@ -172,7 +185,7 @@ export function buildExportFilename(
 
 export function estimateExportPdfPageCount(
   paper: PastPaper,
-  options?: PdfExportOptions
+  options?: PdfExportOptions & { commentsCount?: number }
 ): number {
   const scope = options?.scope ?? 'all';
   const selectedPages = getExportScopePages(
@@ -183,13 +196,17 @@ export function estimateExportPdfPageCount(
   const includeCover = options?.includeCoverSummary ?? true;
   const includeCorrections = options?.includeCorrectionsLog ?? true;
   const includeScheme = options?.includeMarkScheme ?? true;
+  const includeComments = options?.includeComments ?? true;
+  const commentsCount = Math.max(0, options?.commentsCount ?? 0);
 
   const hasEval =
-    selectedPages.some(isPageEvaluated) || Boolean(paper.markSchemeSummary);
+    selectedPages.some(isPageEvaluated) ||
+    Boolean(paper.markSchemeSummary) ||
+    commentsCount > 0;
   if (!hasEval) return selectedPages.length;
 
   let reportPages = 0;
-  if (includeCover) {
+  if (includeCover && (selectedPages.some(isPageEvaluated) || Boolean(paper.markSchemeSummary))) {
     reportPages += 1;
     if (selectedPages.length > 16) {
       reportPages += Math.ceil((selectedPages.length - 16) / 28);
@@ -210,6 +227,10 @@ export function estimateExportPdfPageCount(
       (paper.markSchemeSources && paper.markSchemeSources.length > 0))
   ) {
     reportPages += 1;
+  }
+
+  if (includeComments && commentsCount > 0) {
+    reportPages += Math.max(1, Math.ceil(commentsCount / 8));
   }
 
   return selectedPages.length + reportPages;
@@ -296,20 +317,29 @@ function formatAnnotationKind(kind: ExaminerAnnotation['kind']): string {
   if (kind === 'tick') return 'Tick';
   if (kind === 'cross') return 'Cross';
   if (kind === 'circle') return 'Circle';
+  if (kind === 'strike') return 'Strike / Fix';
+  if (kind === 'highlight') return 'Highlight';
   if (kind === 'underline') return 'Underline';
   if (kind === 'stamp') return 'Stamp';
+  if (kind === 'graph') return 'Graph';
   return 'Note';
 }
 
 export async function buildAnnotatedPdfBytes(params: {
   paper: PastPaper;
+  comments?: PaperComment[];
   rasterizeFallback?: (url: string) => Promise<string>;
+  renderAnnotatedFallback?: (page: PaperPage) => Promise<string>;
+  onProgress?: (progress: PdfExportProgress) => void;
   documentKind?: 'annotated' | 'solved';
   options?: PdfExportOptions;
 }): Promise<Uint8Array> {
   const {
     paper,
+    comments = [],
     rasterizeFallback,
+    renderAnnotatedFallback,
+    onProgress,
     documentKind = 'annotated',
     options,
   } = params;
@@ -322,7 +352,10 @@ export async function buildAnnotatedPdfBytes(params: {
     documentKind === 'annotated' ? (options?.includeCorrectionsLog ?? true) : false;
   const includeMarkScheme =
     documentKind === 'annotated' ? (options?.includeMarkScheme ?? true) : false;
+  const includeComments =
+    documentKind === 'annotated' ? (options?.includeComments ?? true) : false;
   const includeFooter = options?.includeFooter ?? documentKind === 'annotated';
+  const studentName = options?.studentName?.trim() || '';
 
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(
@@ -348,16 +381,51 @@ export async function buildAnnotatedPdfBytes(params: {
   // Track which PDF pages are report pages so we can stamp clean "Page X of Y" footers at the end
   const examPageEntries: Array<{ pdfPage: PDFPage; paperPage: PaperPage }> = [];
   const reportPdfPages: PDFPage[] = [];
+  const totalSteps = selectedPages.length + 1;
 
-  for (const page of selectedPages) {
-    const rawUrl = includeAnnotationsOverlay
+  for (let i = 0; i < selectedPages.length; i += 1) {
+    const page = selectedPages[i];
+    onProgress?.({
+      stage: `Embedding page ${page.pageNumber} of ${selectedPages.length}...`,
+      current: i,
+      total: totalSteps,
+    });
+
+    const primaryUrl = includeAnnotationsOverlay
       ? page.annotatedImageUrl || page.originalImageUrl
       : page.originalImageUrl;
-    let parsed = parseDataUrl(rawUrl);
+
+    let parsed = parseDataUrl(primaryUrl);
 
     if (!parsed && rasterizeFallback) {
-      const pngUrl = await rasterizeFallback(rawUrl);
-      parsed = parseDataUrl(pngUrl);
+      try {
+        const pngUrl = await rasterizeFallback(primaryUrl);
+        parsed = parseDataUrl(pngUrl);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    // Fallback: re-render annotations cleanly onto original image or embed original directly
+    if (!parsed && includeAnnotationsOverlay && page.annotations.length > 0 && renderAnnotatedFallback) {
+      try {
+        const freshUrl = await renderAnnotatedFallback(page);
+        parsed = parseDataUrl(freshUrl);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (!parsed && primaryUrl !== page.originalImageUrl) {
+      parsed = parseDataUrl(page.originalImageUrl);
+      if (!parsed && rasterizeFallback) {
+        try {
+          const origPng = await rasterizeFallback(page.originalImageUrl);
+          parsed = parseDataUrl(origPng);
+        } catch {
+          parsed = null;
+        }
+      }
     }
 
     if (!parsed) {
@@ -388,6 +456,12 @@ export async function buildAnnotatedPdfBytes(params: {
 
     examPageEntries.push({ pdfPage, paperPage: page });
   }
+
+  onProgress?.({
+    stage: 'Formatting score summary & examiner comments...',
+    current: selectedPages.length,
+    total: totalSteps,
+  });
 
   // Build totals strictly over exported pages when scoped, plus full paper reference
   const scopedPaper: PastPaper = { ...paper, pages: selectedPages };
@@ -479,9 +553,14 @@ export async function buildAnnotatedPdfBytes(params: {
       y -= 23;
     }
 
-    const metaStr = toWinAnsiSafeText(
-      `${paper.board}  |  ${paper.paperCode}  |  ${paper.level}  |  ${paper.session}  |  Exported ${exportDate}`
-    );
+    const metaParts = [
+      paper.board,
+      paper.paperCode,
+      paper.level,
+      paper.session,
+      `Exported ${exportDate}`,
+    ].filter(Boolean);
+    const metaStr = toWinAnsiSafeText(metaParts.join('  |  '));
     cur.drawText(metaStr, {
       x: margin,
       y: y - 10,
@@ -489,7 +568,20 @@ export async function buildAnnotatedPdfBytes(params: {
       font: fontRegular,
       color: rgb(0.36, 0.42, 0.5),
     });
-    y -= 22;
+    y -= 18;
+
+    if (studentName) {
+      cur.drawText(toWinAnsiSafeText(`Candidate: ${studentName}`), {
+        x: margin,
+        y: y - 8,
+        size: 9.5,
+        font: fontBold,
+        color: rgb(0.08, 0.12, 0.2),
+      });
+      y -= 16;
+    } else {
+      y -= 4;
+    }
 
     if (scope !== 'all') {
       const scopeLabel =
@@ -771,6 +863,25 @@ export async function buildAnnotatedPdfBytes(params: {
 
       y -= rowH;
     });
+
+    // Subtle study-estimate accuracy disclaimer at bottom of cover page
+    const disclaimerText =
+      'Note: AI marks, feedback, and annotations are study/practice estimates only and are not official exam board grades.';
+    const discLines = wrapAsciiLines(disclaimerText, 92);
+    const discBlockH = discLines.length * 10 + 6;
+    if (y - discBlockH > footerReserve + 10) {
+      let dy = footerReserve + 16 + (discLines.length - 1) * 10;
+      for (const line of discLines) {
+        cur.drawText(line, {
+          x: margin,
+          y: dy,
+          size: 7.4,
+          font: fontRegular,
+          color: rgb(0.45, 0.5, 0.58),
+        });
+        dy -= 10;
+      }
+    }
   }
 
   // ── SECTION 2: DETAILED MARKED CORRECTIONS & QUESTION CRITERIA BREAKDOWN ──
@@ -879,7 +990,10 @@ export async function buildAnnotatedPdfBytes(params: {
           ]
             .filter(Boolean)
             .join(' * ');
-          const labelLines = wrapAsciiLines(ann.label || 'Marked by examiner.', 78);
+          const rawText = ann.correction
+            ? `${ann.label || 'Correction applied.'}  ->  ${ann.correction}`
+            : ann.label || 'Marked by examiner.';
+          const labelLines = wrapAsciiLines(rawText, 78);
           const cardH = 14 + labelLines.length * 11.5 + 8;
 
           ensureSpace(cardH + 5);
@@ -1128,6 +1242,106 @@ export async function buildAnnotatedPdfBytes(params: {
       }
     }
   }
+
+  // ── SECTION 4: DISCUSSION & REVIEWER COMMENTS ──
+  if (includeComments && comments.length > 0) {
+    let cursor = addReportPage('Discussion & Review Comments');
+    let cur = cursor.page;
+    let y = cursor.y;
+
+    const ensureSpace = (needed: number) => {
+      if (y - needed < footerReserve + 8) {
+        const next = addReportPage('Discussion & Review Comments (cont.)');
+        cur = next.page;
+        y = next.y;
+      }
+    };
+
+    cur.drawText(`DISCUSSION & REVIEW COMMENTS (${comments.length})`, {
+      x: margin,
+      y: y - 10,
+      size: 11,
+      font: fontBold,
+      color: rgb(0.06, 0.09, 0.16),
+    });
+    y -= 16;
+    cur.drawText(
+      'Saved notes and peer/reviewer comments attached to this script in Paper Studio.',
+      {
+        x: margin,
+        y: y - 8,
+        size: 8.5,
+        font: fontRegular,
+        color: rgb(0.4, 0.46, 0.55),
+      }
+    );
+    y -= 20;
+
+    for (const comment of comments) {
+      const commentLines = wrapAsciiLines(comment.text || '', 84);
+      const cardH = 18 + Math.max(1, commentLines.length) * 11.5 + 8;
+      ensureSpace(cardH + 6);
+
+      cur.drawRectangle({
+        x: margin,
+        y: y - cardH,
+        width: contentW,
+        height: cardH,
+        color: rgb(0.978, 0.985, 0.995),
+        borderColor: rgb(0.84, 0.87, 0.91),
+        borderWidth: 0.65,
+      });
+
+      const authorHeader = toWinAnsiSafeText(
+        `${comment.authorName || 'Reviewer'}`
+      );
+      cur.drawText(authorHeader, {
+        x: margin + 12,
+        y: y - 13,
+        size: 8.8,
+        font: fontBold,
+        color: rgb(0.08, 0.12, 0.2),
+      });
+
+      const dateLabel = comment.createdAt
+        ? new Date(comment.createdAt).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          })
+        : '';
+      if (dateLabel) {
+        const dW = fontRegular.widthOfTextAtSize(dateLabel, 7.6);
+        cur.drawText(dateLabel, {
+          x: pageW - margin - 12 - dW,
+          y: y - 13,
+          size: 7.6,
+          font: fontRegular,
+          color: rgb(0.45, 0.5, 0.58),
+        });
+      }
+
+      let cy = y - 26;
+      for (const line of commentLines) {
+        cur.drawText(line, {
+          x: margin + 12,
+          y: cy,
+          size: 8.5,
+          font: fontRegular,
+          color: rgb(0.2, 0.25, 0.32),
+        });
+        cy -= 11.5;
+      }
+
+      y -= cardH + 6;
+    }
+  }
+
+  onProgress?.({
+    stage: 'Finalizing downloadable PDF...',
+    current: totalSteps,
+    total: totalSteps,
+  });
 
   // ── STAMP RUNNING FOOTERS WITH TOTAL PDF PAGE COUNT ──
   const totalPdfPages = pdfDoc.getPageCount();

@@ -13,7 +13,7 @@ const MAX_POINTS_PER_SERIES = 80;
 const MAX_KEY_POINTS = 8;
 const MAX_ASYMPTOTES = 4;
 const VALID_STYLES = new Set(['solid', 'dashed', 'dotted']);
-const VALID_COLORS = new Set(['blue', 'red', 'green', 'slate']);
+const VALID_COLORS = new Set(['blue', 'red', 'green', 'emerald', 'amber', 'slate']);
 
 type Token =
   | { type: 'number'; value: number }

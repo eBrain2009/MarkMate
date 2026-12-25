@@ -230,6 +230,126 @@ function drawHandUnderline(
   }
 }
 
+function getHighlightFill(tone: AnnotationTone): string {
+  if (tone === 'awarded') return 'rgba(110, 231, 183, 0.44)';
+  if (tone === 'deducted') return 'rgba(252, 165, 165, 0.44)';
+  return 'rgba(253, 224, 71, 0.52)';
+}
+
+function drawHandHighlight(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  width: number,
+  height: number,
+  tone: AnnotationTone,
+  rng: () => number,
+  scale: number
+): void {
+  const halfW = width / 2;
+  const halfH = height / 2;
+  const tilt = jitter(rng, 0.022);
+  const skew = (2.8 + rng() * 3.5) * scale;
+  const waveTop = jitter(rng, 1.8 * scale);
+  const waveBottom = jitter(rng, 1.8 * scale);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = getHighlightFill(tone);
+
+  ctx.beginPath();
+  ctx.moveTo(-halfW + skew, -halfH + jitter(rng, 1.4 * scale));
+  ctx.quadraticCurveTo(0, -halfH + waveTop, halfW + skew * 0.7, -halfH + jitter(rng, 1.4 * scale));
+  ctx.lineTo(halfW - skew * 0.5, halfH + jitter(rng, 1.4 * scale));
+  ctx.quadraticCurveTo(0, halfH + waveBottom, -halfW - skew * 0.8, halfH + jitter(rng, 1.4 * scale));
+  ctx.closePath();
+  ctx.fill();
+
+  // Second lighter offset chisel-tip pass for realistic marker ink overlap
+  ctx.globalAlpha = 0.36;
+  ctx.beginPath();
+  ctx.moveTo(-halfW + skew * 0.4, -halfH * 0.78);
+  ctx.lineTo(halfW + skew * 0.3, -halfH * 0.88);
+  ctx.lineTo(halfW - skew * 0.7, halfH * 0.82);
+  ctx.lineTo(-halfW - skew * 0.5, halfH * 0.74);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawHandStrike(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  width: number,
+  height: number,
+  rng: () => number,
+  scale: number,
+  correction?: string
+): void {
+  const halfW = width / 2;
+  const liftY = Math.min(10 * scale, height * 0.28);
+
+  // Primary confident diagonal red-pen slash across the wrong word/equation
+  ctx.save();
+  ctx.strokeStyle = 'rgba(220, 38, 38, 0.90)';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 3.1 * scale;
+  strokeWobblySegment(
+    ctx,
+    cx - halfW - 5 * scale + jitter(rng, 2.0),
+    cy + liftY * 0.65 + jitter(rng, 2.0),
+    cx + halfW + 5 * scale + jitter(rng, 2.0),
+    cy - liftY * 0.75 + jitter(rng, 2.0),
+    rng,
+    2.4 * scale
+  );
+
+  // Secondary rushed horizontal cross-stroke matching InkStrike aesthetic
+  ctx.globalAlpha = 0.82;
+  ctx.lineWidth = 2.2 * scale;
+  strokeWobblySegment(
+    ctx,
+    cx - halfW + 2 * scale + jitter(rng, 1.5),
+    cy - liftY * 0.08 + jitter(rng, 1.8),
+    cx + halfW - 2 * scale + jitter(rng, 1.5),
+    cy + liftY * 0.14 + jitter(rng, 1.8),
+    rng,
+    1.8 * scale
+  );
+  ctx.restore();
+
+  // Optional rushed handwritten correction scribbled directly above the slashed term
+  const cleanFix = (correction || '').trim();
+  if (cleanFix) {
+    ctx.save();
+    const fixSize = Math.round(26 * scale);
+    ctx.font = `700 ${fixSize}px "Caveat", "Comic Sans MS", cursive, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+
+    const fixX = cx + jitter(rng, 4 * scale);
+    const fixY = cy - Math.max(12 * scale, height * 0.36);
+    const tilt = -0.072 + jitter(rng, 0.022);
+
+    ctx.translate(fixX, fixY);
+    ctx.rotate(tilt);
+
+    // Whisper-thin translucent paper halo so green ink stays razor-sharp over ruled lines
+    ctx.lineWidth = 4.2 * scale;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.strokeText(cleanFix, 0, 0);
+
+    ctx.fillStyle = '#15803d';
+    ctx.fillText(cleanFix, 0, 0);
+    ctx.restore();
+  }
+}
+
 function drawHandLeaderArrow(
   ctx: CanvasRenderingContext2D,
   fromX: number,
@@ -266,8 +386,11 @@ function drawHandLeaderArrow(
   ctx.stroke();
 }
 
-function getSeriesStroke(color?: string, index = 0): string {
+export function getSeriesStroke(color?: string, index = 0): string {
   switch (color) {
+    case 'blue':
+      return '#1d4ed8';
+    case 'green':
     case 'emerald':
       return '#15803d';
     case 'amber':
@@ -277,7 +400,7 @@ function getSeriesStroke(color?: string, index = 0): string {
     case 'red':
       return '#dc2626';
     default: {
-      const cycle = ['#dc2626', '#15803d', '#334155', '#b45309'];
+      const cycle = ['#dc2626', '#15803d', '#1d4ed8', '#b45309'];
       return cycle[index % cycle.length];
     }
   }
@@ -811,6 +934,13 @@ export async function renderExaminerAnnotatedImage(params: {
     if (!cleanLabel) continue;
     const isStamp = ann.kind === 'stamp';
     if (isStamp && ann.markCode && cleanLabel === ann.markCode) continue;
+    if (
+      ann.kind === 'strike' &&
+      ann.correction &&
+      cleanLabel.toLowerCase() === ann.correction.trim().toLowerCase()
+    ) {
+      continue;
+    }
 
     const lines = wrapNoteLines(ctx, cleanLabel, noteMaxW - 14 * scale, 4);
     if (lines.length === 0) continue;
@@ -845,10 +975,22 @@ export async function renderExaminerAnnotatedImage(params: {
     }
   );
 
+  const stampBounds: Array<{ left: number; right: number; top: number; bottom: number }> = [];
   const graphBounds = new Map<
     string,
     { left: number; top: number; right: number; bottom: number }
   >();
+
+  // Pass 1.5: render translucent marker highlights underneath all ink marks
+  for (const ann of params.annotations) {
+    if (ann.kind !== 'highlight') continue;
+    const rng = createInkRng(`${ann.id}:highlight:${ann.x}:${ann.y}`);
+    const px = (ann.x / 1000) * width;
+    const py = (ann.y / 1000) * height;
+    const hw = Math.max(44 * scale, ((ann.width ?? 190) / 1000) * width);
+    const hh = Math.max(24 * scale, ((ann.height ?? 34) / 1000) * height);
+    drawHandHighlight(ctx, px, py, hw, hh, ann.tone, rng, scale);
+  }
 
   // Second pass: render primary hand-drawn marks & plotted graphs directly on the paper
   for (const ann of params.annotations) {
@@ -871,6 +1013,10 @@ export async function renderExaminerAnnotatedImage(params: {
       const rw = Math.max(24 * scale, ((ann.width ?? 160) / 1000) * width * 0.52);
       const rh = Math.max(17 * scale, ((ann.height ?? 42) / 1000) * height * 0.56);
       drawHandCircleLoop(ctx, px, py, rw, rh, rng, scale, true);
+    } else if (ann.kind === 'strike') {
+      const sw = Math.max(38 * scale, ((ann.width ?? 120) / 1000) * width);
+      const sh = Math.max(24 * scale, ((ann.height ?? 34) / 1000) * height);
+      drawHandStrike(ctx, px, py, sw, sh, rng, scale, ann.correction);
     } else if (ann.kind === 'underline') {
       const uw = Math.max(36 * scale, ((ann.width ?? 180) / 1000) * width);
       drawHandUnderline(
@@ -900,6 +1046,12 @@ export async function renderExaminerAnnotatedImage(params: {
       ctx.textBaseline = 'middle';
       ctx.fillText(stampText, 0, 1 * scale);
       ctx.restore();
+      stampBounds.push({
+        left: sx - textW / 2 - 8 * scale,
+        right: sx + textW / 2 + 8 * scale,
+        top: py - 22 * scale,
+        bottom: py + 22 * scale,
+      });
     } else if (ann.kind === 'graph' && ann.graphSpec) {
       const gw = ((ann.width ?? 340) / 1000) * width;
       const gh = ((ann.height ?? 215) / 1000) * height;
@@ -928,11 +1080,15 @@ export async function renderExaminerAnnotatedImage(params: {
       const codeOffset =
         ann.kind === 'circle'
           ? Math.max(28 * scale, ((ann.width ?? 160) / 1000) * width * 0.52) + 10 * scale
-          : ann.kind === 'underline'
-            ? Math.max(26 * scale, ((ann.width ?? 180) / 1000) * width * 0.5) + 8 * scale
-            : ann.kind === 'note'
-              ? 0
-              : 25 * scale;
+          : ann.kind === 'strike'
+            ? Math.max(22 * scale, ((ann.width ?? 120) / 1000) * width * 0.5) + 12 * scale
+            : ann.kind === 'highlight'
+              ? Math.max(26 * scale, ((ann.width ?? 190) / 1000) * width * 0.5) + 10 * scale
+              : ann.kind === 'underline'
+                ? Math.max(26 * scale, ((ann.width ?? 180) / 1000) * width * 0.5) + 8 * scale
+                : ann.kind === 'note'
+                  ? 0
+                  : 25 * scale;
       if (ann.kind !== 'note') {
         const badgeX = Math.min(noteLaneX - 42 * scale, px + codeOffset);
         ctx.translate(badgeX, py + jitter(rng, 1.5));
@@ -972,17 +1128,33 @@ export async function renderExaminerAnnotatedImage(params: {
       ? graphRect.right
       : item.ann.kind === 'circle'
         ? item.anchorX + Math.max(24 * scale, ((item.ann.width ?? 160) / 1000) * width * 0.52) + 10 * scale + codeW
-        : item.ann.kind === 'underline'
-          ? item.anchorX + Math.max(28 * scale, ((item.ann.width ?? 180) / 1000) * width * 0.5) + 8 * scale + codeW
-          : item.ann.kind === 'stamp'
-            ? item.anchorX + 36 * scale
-            : item.ann.kind === 'note'
-              ? item.anchorX
-              : item.anchorX + 25 * scale + codeW;
+        : item.ann.kind === 'strike'
+          ? item.anchorX + Math.max(22 * scale, ((item.ann.width ?? 120) / 1000) * width * 0.5) + 12 * scale + codeW
+          : item.ann.kind === 'highlight'
+            ? item.anchorX + Math.max(26 * scale, ((item.ann.width ?? 190) / 1000) * width * 0.5) + 10 * scale + codeW
+            : item.ann.kind === 'underline'
+              ? item.anchorX + Math.max(28 * scale, ((item.ann.width ?? 180) / 1000) * width * 0.5) + 8 * scale + codeW
+              : item.ann.kind === 'stamp'
+                ? item.anchorX + 36 * scale
+                : item.ann.kind === 'note'
+                  ? item.anchorX
+                  : item.anchorX + 25 * scale + codeW;
 
     const arrowTargetX = Math.min(noteLaneX - 22 * scale, baseRightX + 8 * scale);
+    const arrowSpanX = noteLaneX - 8 * scale - arrowTargetX;
+    const hitsStamp = stampBounds.some(
+      (b) =>
+        Math.min(noteCenterY, item.anchorY) <= b.bottom &&
+        Math.max(noteCenterY, item.anchorY) >= b.top &&
+        arrowTargetX <= b.right &&
+        noteLaneX - 8 * scale >= b.left
+    );
+    const tooLongForHighlight =
+      item.ann.kind === 'highlight' && arrowSpanX > width * 0.24;
     const shouldDrawArrow =
       item.ann.kind !== 'note' &&
+      !hitsStamp &&
+      !tooLongForHighlight &&
       arrowTargetX < noteLaneX - 24 * scale &&
       arrowTargetX > (graphRect ? graphRect.right - 2 : item.anchorX + 10 * scale);
 

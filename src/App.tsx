@@ -1,5 +1,5 @@
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { Loader2 } from 'lucide-react';
+import { Loader2 } from './components/HandIcons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthPage } from './components/AuthPage';
 import { HistoryAnalyticsView } from './components/HistoryAnalyticsView';
@@ -19,23 +19,45 @@ import {
 import { auth } from './firebase';
 import {
   activateProPlanInFirestore,
+  createStudyFolder,
+  deleteStudyFolder,
   ensureUserProfile,
+  removePaperBookmark,
+  savePaperBookmark,
   subscribeFirestorePapers,
   subscribePublicProfile,
+  subscribeUserBookmarks,
+  subscribeUserFolders,
   subscribeUserSubscription,
   toggleFirestorePaperShare,
   togglePaperLike,
 } from './services/firestoreService';
 import type {
+  FolderColor,
+  PaperBookmark,
   PaperEngagement,
   PastPaper,
   PublicProfile,
+  StudyFolder,
   SubscriptionState,
 } from './types';
+import {
+  loadGuestBookmarks,
+  loadGuestFolders,
+  makeSafeFolderId,
+  sanitizeFolderName,
+  saveGuestBookmarks,
+  saveGuestFolders,
+  validateFolderColor,
+} from './utils/bookmarks';
 import { parseApiJsonResponse } from './utils/apiResponse';
 import { NON_AFFILIATION_DISCLAIMER } from './utils/compliance';
 import { parseDodoReturnParams } from './utils/dodoValidation';
-import { FREE_PREVIEW_LIMIT } from './utils/quota';
+import {
+  FREE_PLAN_MONTHLY_LIMIT,
+  FREE_PLAN_PRICE_USD,
+  computeOneMonthBillingCycle,
+} from './utils/quota';
 import {
   buildAppPath,
   buildWorkspacePath,
@@ -51,19 +73,15 @@ import {
 } from './utils/theme';
 
 function createDefaultGuestSubscription(): SubscriptionState {
-  const now = new Date();
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const end = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)
-  );
+  const cycle = computeOneMonthBillingCycle(new Date());
   return {
     planId: 'starter_free',
-    planName: 'Starter Free',
-    priceUsdMonthly: 0,
-    checksLimit: FREE_PREVIEW_LIMIT,
+    planName: 'Free Tier',
+    priceUsdMonthly: FREE_PLAN_PRICE_USD,
+    checksLimit: FREE_PLAN_MONTHLY_LIMIT,
     checksUsed: 0,
-    billingCycleStart: start.toISOString(),
-    billingCycleEnd: end.toISOString(),
+    billingCycleStart: cycle.start,
+    billingCycleEnd: cycle.end,
     status: 'active',
     ledger: [],
   };
@@ -133,6 +151,8 @@ export default function App() {
   const [subscription, setSubscription] = useState<SubscriptionState>(
     createDefaultGuestSubscription
   );
+  const [folders, setFolders] = useState<StudyFolder[]>(loadGuestFolders);
+  const [bookmarks, setBookmarks] = useState<PaperBookmark[]>(loadGuestBookmarks);
   const [dodoStatus, setDodoStatus] = useState<DodoStatus>(DEFAULT_DODO_STATUS);
   const [confirmingPayment, setConfirmingPayment] = useState(false);
   const [paymentNotice, setPaymentNotice] = useState<PaymentNotice | null>(
@@ -196,17 +216,21 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Provision & subscribe to Firestore user profile, public channel & ledger when verified
+  // Provision & subscribe to Firestore user profile, public channel, folders, bookmarks & ledger when verified
   useEffect(() => {
     if (!authReady || !user || !user.emailVerified) {
       setSubscription(createDefaultGuestSubscription());
       setCurrentProfile(null);
+      setFolders(loadGuestFolders());
+      setBookmarks(loadGuestBookmarks());
       return;
     }
 
     let cancelled = false;
     let unsubSub: (() => void) | undefined;
     let unsubPublic: (() => void) | undefined;
+    let unsubFolders: (() => void) | undefined;
+    let unsubBookmarks: (() => void) | undefined;
 
     void ensureUserProfile(user).then(() => {
       if (cancelled) return;
@@ -216,14 +240,106 @@ export default function App() {
       unsubPublic = subscribePublicProfile(user.uid, (nextPublic) => {
         setCurrentProfile(nextPublic);
       });
+      unsubFolders = subscribeUserFolders(user.uid, (nextFolders) => {
+        setFolders(nextFolders);
+      });
+      unsubBookmarks = subscribeUserBookmarks(user.uid, (nextBookmarks) => {
+        setBookmarks(nextBookmarks);
+      });
     });
 
     return () => {
       cancelled = true;
       if (unsubSub) unsubSub();
       if (unsubPublic) unsubPublic();
+      if (unsubFolders) unsubFolders();
+      if (unsubBookmarks) unsubBookmarks();
     };
   }, [authReady, user, verificationTick]);
+
+  const handleSaveBookmark = useCallback(
+    async (paper: PastPaper, folderId?: string) => {
+      const existing = bookmarks.find((b) => b.paperId === paper.id);
+      if (user?.emailVerified) {
+        await savePaperBookmark(user.uid, paper, folderId, Boolean(existing));
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const next: PaperBookmark[] = [
+        {
+          paperId: paper.id,
+          userId: 'guest',
+          folderId,
+          paperTitle: paper.title,
+          board: paper.board,
+          paperCode: paper.paperCode,
+          createdAt: existing?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+        },
+        ...bookmarks.filter((b) => b.paperId !== paper.id),
+      ];
+      setBookmarks(next);
+      saveGuestBookmarks(next);
+    },
+    [user, bookmarks]
+  );
+
+  const handleRemoveBookmark = useCallback(
+    async (paperId: string) => {
+      if (user?.emailVerified) {
+        await removePaperBookmark(user.uid, paperId);
+        return;
+      }
+      const next = bookmarks.filter((b) => b.paperId !== paperId);
+      setBookmarks(next);
+      saveGuestBookmarks(next);
+    },
+    [user, bookmarks]
+  );
+
+  const handleCreateFolder = useCallback(
+    async (rawName: string, color: FolderColor): Promise<StudyFolder | null> => {
+      const cleanName = sanitizeFolderName(rawName);
+      if (!cleanName) return null;
+      const safeColor = validateFolderColor(color);
+      if (user?.emailVerified) {
+        return createStudyFolder(user.uid, cleanName, safeColor);
+      }
+      const nowIso = new Date().toISOString();
+      const created: StudyFolder = {
+        id: makeSafeFolderId(cleanName),
+        userId: 'guest',
+        name: cleanName,
+        color: safeColor,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const next = [...folders, created].sort((a, b) => a.name.localeCompare(b.name));
+      setFolders(next);
+      saveGuestFolders(next);
+      return created;
+    },
+    [user, folders]
+  );
+
+  const handleDeleteFolder = useCallback(
+    async (folderId: string) => {
+      const affected = bookmarks.filter((b) => b.folderId === folderId);
+      if (user?.emailVerified) {
+        await deleteStudyFolder(user.uid, folderId, affected);
+        return;
+      }
+      const nextFolders = folders.filter((f) => f.id !== folderId);
+      const nextBookmarks = bookmarks.map((b) =>
+        b.folderId === folderId ? { ...b, folderId: undefined } : b
+      );
+      setFolders(nextFolders);
+      setBookmarks(nextBookmarks);
+      saveGuestFolders(nextFolders);
+      saveGuestBookmarks(nextBookmarks);
+    },
+    [user, folders, bookmarks]
+  );
 
   // Subscribe to Firestore shared + owned papers whenever user enters workspace
   const inWorkspace = Boolean(
@@ -457,7 +573,7 @@ export default function App() {
           setPaymentNotice({
             tone: 'success',
             message:
-              'MarkMate Pro ($20/month · 1,000 Stable pages at $0.02/page) is now active via Dodo Payments.',
+              'MarkMate Pro ($20/month · 1,000 credits, 1 credit = 1 page, valid for 1 month) is now active via Dodo Payments.',
           });
         } else {
           setPaymentNotice({
@@ -677,29 +793,16 @@ export default function App() {
     );
   }
 
-  const previewBanner = (
-    <div
-      role="status"
-      aria-live="polite"
-      className="app-preview-banner sticky top-0 z-40 flex h-9 w-full items-center justify-center border-b border-slate-800 bg-slate-900 px-4 text-center text-xs font-medium tracking-tight text-slate-100"
-    >
-      Preview of MarkMate. Stable will be available soon.
-    </div>
-  );
-
   if (legalPage) {
     return (
-      <>
-        {previewBanner}
-        <LegalPagesView
-          activePage={legalPage}
-          onSelectPage={setLegalPage}
-          onBack={() => setLegalPage(null)}
-          backLabel={inWorkspace ? 'Back to Workspace' : 'Back to Home'}
-          theme={theme}
-          onToggleTheme={handleToggleTheme}
-        />
-      </>
+      <LegalPagesView
+        activePage={legalPage}
+        onSelectPage={setLegalPage}
+        onBack={() => setLegalPage(null)}
+        backLabel={inWorkspace ? 'Back to Workspace' : 'Back to Home'}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+      />
     );
   }
 
@@ -707,23 +810,19 @@ export default function App() {
   if (!inWorkspace) {
     if (unauthView === 'landing' && !(user && !user.emailVerified)) {
       return (
-        <>
-          {previewBanner}
-          <LandingPage
-            onSignIn={() => openAuth('signin')}
-            onStartFree={() => openAuth('signup')}
-            onBrowseLibrary={() => setExplorePublic(true)}
-            onOpenLegalPage={setLegalPage}
-            theme={theme}
-            onToggleTheme={handleToggleTheme}
-          />
-        </>
+        <LandingPage
+          onSignIn={() => openAuth('signin')}
+          onStartFree={() => openAuth('signup')}
+          onBrowseLibrary={() => setExplorePublic(true)}
+          onOpenLegalPage={setLegalPage}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+        />
       );
     }
 
     return (
       <div className="flex min-h-dvh lg:h-dvh flex-col lg:overflow-hidden">
-        {previewBanner}
         <AuthPage
           currentUser={user}
           initialMode={authInitialMode}
@@ -762,8 +861,7 @@ export default function App() {
     activeTab !== 'studio' && activeTab !== 'profile';
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
-      {previewBanner}
+    <div className="workspace-dot-bg flex min-h-screen flex-col text-slate-900">
       <div className="flex min-w-0 flex-1 flex-col lg:flex-row">
         <Sidebar
           activeTab={activeTab}
@@ -779,9 +877,9 @@ export default function App() {
 
         <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Workspace Header Bar */}
-        <header className="hidden lg:flex lg:sticky lg:top-9 lg:z-20 h-16 items-center justify-between gap-8 border-b border-slate-200/90 bg-white/90 backdrop-blur-md px-8">
+        <header className="paper-topbar hidden lg:flex lg:sticky lg:top-0 lg:z-20 h-16 items-center justify-between gap-8 px-8">
           <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
-            <span className="font-semibold text-slate-900">Workspace</span>
+            <span className="font-hand text-xl font-bold leading-none text-slate-900">Workspace</span>
             <span aria-hidden="true" className="text-slate-300">/</span>
             <span className="truncate font-medium text-slate-600">{breadcrumbLabel}</span>
           </div>
@@ -791,7 +889,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleOpenUploadPicker}
-                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg shadow-xs hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                className="paper-btn-ink rounded-lg px-4 py-2 font-hand text-[17px] font-bold leading-none tracking-wide whitespace-nowrap shrink-0"
               >
                 Open / Upload PDF
               </button>
@@ -805,12 +903,19 @@ export default function App() {
               papers={papers}
               loading={papersLoading}
               currentUserId={user?.emailVerified ? user.uid : null}
+              folders={folders}
+              bookmarks={bookmarks}
+              onSaveBookmark={handleSaveBookmark}
+              onRemoveBookmark={handleRemoveBookmark}
+              onCreateFolder={handleCreateFolder}
+              onDeleteFolder={handleDeleteFolder}
               onOpenPaper={handleOpenPaper}
               onOpenProfile={handleOpenProfile}
               onToggleLike={handleToggleLike}
               onToggleShare={handleToggleShare}
               onGoToUpload={handleOpenUploadPicker}
               onReportPaper={setReportingPaper}
+              onRequireAuth={() => openAuth('signin')}
             />
           )}
 

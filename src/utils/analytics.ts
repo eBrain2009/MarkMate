@@ -62,6 +62,41 @@ export interface DeductionHotspot {
   examinerNote: string;
 }
 
+export type MistakeTopic =
+  | 'Sign & Algebra'
+  | 'Units & Rounding'
+  | 'Method & Setup'
+  | 'Graph & Coordinates'
+  | 'Concept & Terms'
+  | 'General Accuracy';
+
+export interface MistakeLogEntry {
+  id: string;
+  paperId: string;
+  paperTitle: string;
+  paperCode: string;
+  board: ExamBoard;
+  subject: string;
+  pageNumber: number;
+  checkedAt: string;
+  source: 'annotation' | 'criterion';
+  topic: MistakeTopic;
+  kind: 'strike' | 'cross' | 'circle' | 'underline' | 'criterion';
+  markCode?: string;
+  question?: string;
+  wrongSnippet?: string;
+  correction?: string;
+  lostMarks: number;
+  note: string;
+}
+
+export interface WeakTopicGroup {
+  topic: MistakeTopic;
+  count: number;
+  lostMarks: number;
+  percentageOfTotal: number;
+}
+
 export interface SmartRecommendation {
   id: string;
   title: string;
@@ -398,6 +433,219 @@ export function computeDeductionHotspots(params: {
   return hotspots
     .sort((a, b) => b.lostMarks - a.lostMarks || a.awardedMarks - b.awardedMarks)
     .slice(0, 6);
+}
+
+export function classifyMistakeTopic(text: string): MistakeTopic {
+  const lower = text.toLowerCase();
+  if (
+    /\b(unit|units|m\/s|kg|mol|joule|newton|watt|ohm|hz|s\.f\.|sig\s*fig|d\.p\.|decimal|round|rounding|standard\s*form)\b/.test(
+      lower
+    )
+  ) {
+    return 'Units & Rounding';
+  }
+  if (
+    /\b(graph|curve|sketch|plot|axis|axes|intercept|asymptote|vertex|gradient|slope|tangent|coordinate|coordinates)\b/.test(
+      lower
+    )
+  ) {
+    return 'Graph & Coordinates';
+  }
+  if (
+    /\b(sign|negative|positive|minus|plus|algebra|factoris|expand|bracket|simplify|equation|differenti|integrat|coeff|arithmetic|calc)\b/.test(
+      lower
+    )
+  ) {
+    return 'Sign & Algebra';
+  }
+  if (
+    /\b(method|formula|substitut|setup|working|step|missing\s*work|derive|rearrang|m0|m1)\b/.test(
+      lower
+    )
+  ) {
+    return 'Method & Setup';
+  }
+  if (
+    /\b(define|definition|term|terminology|explain|reason|state|endotherm|exotherm|oxidis|reduc|keyword|wording|concept|bond|force)\b/.test(
+      lower
+    )
+  ) {
+    return 'Concept & Terms';
+  }
+  return 'General Accuracy';
+}
+
+export function buildMistakeLog(params: {
+  papers: PastPaper[];
+  currentUserId: string | null;
+  scope: HistoryScope;
+  board?: ExamBoard | 'All';
+  topic?: MistakeTopic | 'All';
+  query?: string;
+}): MistakeLogEntry[] {
+  const entries: MistakeLogEntry[] = [];
+  const q = (params.query ?? '').trim().toLowerCase();
+  const boardFilter = params.board ?? 'All';
+  const topicFilter = params.topic ?? 'All';
+
+  for (const paper of params.papers) {
+    const isOwner = Boolean(
+      params.currentUserId && paper.ownerId === params.currentUserId
+    );
+    if (params.scope === 'mine' && !isOwner) continue;
+    if (boardFilter !== 'All' && paper.board !== boardFilter) continue;
+
+    for (const page of paper.pages) {
+      const checkedAt = page.lastCheckedAt || paper.createdAt;
+      const deductedAnnotations = page.annotations.filter(
+        (ann) => ann.tone === 'deducted'
+      );
+
+      for (const ann of deductedAnnotations) {
+        const combined = [ann.markCode, ann.label, ann.anchorText, ann.correction]
+          .filter(Boolean)
+          .join(' ');
+        const topic = classifyMistakeTopic(combined);
+        const kind: MistakeLogEntry['kind'] =
+          ann.kind === 'strike' ||
+          ann.kind === 'cross' ||
+          ann.kind === 'circle' ||
+          ann.kind === 'underline'
+            ? ann.kind
+            : 'cross';
+
+        entries.push({
+          id: `ann-${paper.id}-p${page.pageNumber}-${ann.id}`,
+          paperId: paper.id,
+          paperTitle: paper.title,
+          paperCode: paper.paperCode,
+          board: paper.board,
+          subject: paper.subject,
+          pageNumber: page.pageNumber,
+          checkedAt,
+          source: 'annotation',
+          topic,
+          kind,
+          markCode: ann.markCode,
+          wrongSnippet: ann.anchorText?.trim() || undefined,
+          correction: ann.correction?.trim() || undefined,
+          lostMarks: 1,
+          note: ann.label || 'Mark deducted by examiner.',
+        });
+      }
+
+      // Include dropped criteria where no page-level deducted annotation already explains them
+      if (deductedAnnotations.length === 0) {
+        page.criteria.forEach((crit, idx) => {
+          const lostMarks = Math.max(0, crit.maxMarks - crit.awardedMarks);
+          if (lostMarks <= 0) return;
+          const note =
+            crit.examinerNote.trim() ||
+            crit.schemePoints[0] ||
+            'Review marking scheme criteria to recover lost marks.';
+          const topic = classifyMistakeTopic(`${crit.question} ${note}`);
+          entries.push({
+            id: `crit-${paper.id}-p${page.pageNumber}-q${idx}`,
+            paperId: paper.id,
+            paperTitle: paper.title,
+            paperCode: paper.paperCode,
+            board: paper.board,
+            subject: paper.subject,
+            pageNumber: page.pageNumber,
+            checkedAt,
+            source: 'criterion',
+            topic,
+            kind: 'criterion',
+            question: crit.question,
+            lostMarks,
+            note,
+          });
+        });
+      }
+    }
+  }
+
+  return entries
+    .filter((entry) => {
+      if (topicFilter !== 'All' && entry.topic !== topicFilter) return false;
+      if (q) {
+        const hay = [
+          entry.paperTitle,
+          entry.paperCode,
+          entry.board,
+          entry.subject,
+          entry.topic,
+          entry.question,
+          entry.markCode,
+          entry.wrongSnippet,
+          entry.correction,
+          entry.note,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b.checkedAt.localeCompare(a.checkedAt) || b.lostMarks - a.lostMarks);
+}
+
+export function summarizeWeakTopics(entries: MistakeLogEntry[]): WeakTopicGroup[] {
+  const map = new Map<MistakeTopic, { count: number; lostMarks: number }>();
+  let totalLost = 0;
+
+  for (const e of entries) {
+    const prev = map.get(e.topic) ?? { count: 0, lostMarks: 0 };
+    prev.count += 1;
+    prev.lostMarks += e.lostMarks;
+    totalLost += e.lostMarks;
+    map.set(e.topic, prev);
+  }
+
+  return Array.from(map.entries())
+    .map(([topic, data]) => ({
+      topic,
+      count: data.count,
+      lostMarks: data.lostMarks,
+      percentageOfTotal:
+        totalLost > 0 ? Math.round((data.lostMarks / totalLost) * 100) : 0,
+    }))
+    .sort((a, b) => b.lostMarks - a.lostMarks || b.count - a.count);
+}
+
+export function exportMistakeLogCsv(entries: MistakeLogEntry[]): string {
+  const headers = [
+    'Checked Date',
+    'Topic',
+    'Paper Code',
+    'Board',
+    'Subject',
+    'Page',
+    'Mark Code',
+    'Wrong Answer',
+    'Correction',
+    'Lost Marks',
+    'Examiner Note',
+  ];
+
+  const rows = entries.map((e) => [
+    e.checkedAt,
+    e.topic,
+    e.paperCode || e.paperTitle,
+    e.board,
+    e.subject,
+    e.pageNumber,
+    e.markCode || e.question || '',
+    e.wrongSnippet || '',
+    e.correction || '',
+    e.lostMarks,
+    e.note,
+  ]);
+
+  return [headers, ...rows]
+    .map((row) => row.map(escapeCsvCell).join(','))
+    .join('\n');
 }
 
 export function generateSmartStudyRecommendations(params: {

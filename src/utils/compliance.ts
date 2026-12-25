@@ -1,6 +1,6 @@
-export const SUPPORT_EMAIL_PLACEHOLDER = '[YOUR_SUPPORT_EMAIL]';
-export const COPYRIGHT_EMAIL_PLACEHOLDER = '[YOUR_COPYRIGHT_EMAIL]';
-export const COUNTRY_PLACEHOLDER = '[YOUR_COUNTRY]';
+export const SUPPORT_EMAIL_PLACEHOLDER = 'support@markmate.dev';
+export const COPYRIGHT_EMAIL_PLACEHOLDER = 'support@markmate.dev';
+export const COUNTRY_PLACEHOLDER = 'Saudi Arabia';
 
 export const NON_AFFILIATION_DISCLAIMER =
   'MarkMate is an independent study tool and is not affiliated with, sponsored by, or endorsed by Cambridge Assessment International Education (CAIE), Pearson Edexcel, OCR, International Baccalaureate (IB), WJEC, or any examination board.';

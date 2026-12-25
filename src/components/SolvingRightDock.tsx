@@ -19,7 +19,7 @@ import {
   Undo2,
   ZoomIn,
   ZoomOut,
-} from 'lucide-react';
+} from './HandIcons';
 import { useEffect, useRef, useState } from 'react';
 import {
   MAX_HIGHLIGHTER_WIDTH,

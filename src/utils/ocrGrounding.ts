@@ -309,6 +309,19 @@ export function groundAnnotationsWithOcr(
       };
     }
 
+    if (ann.kind === 'strike' || ann.kind === 'highlight') {
+      const cx = clamp((match.x0 + match.x1) / 2, 45, 920);
+      return {
+        ...ann,
+        x: cx,
+        y: cy,
+        width: clamp(boxW + 16, 44, 440),
+        height: clamp(boxH + 12, 26, 96),
+        anchorText: ann.anchorText || match.matchedText.slice(0, 100),
+        ocrGrounded: true,
+      };
+    }
+
     if (ann.kind === 'underline') {
       const cx = clamp((match.x0 + match.x1) / 2, 45, 920);
       return {

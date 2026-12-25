@@ -24,7 +24,7 @@ import {
   Undo2,
   Upload,
   X,
-} from 'lucide-react';
+} from './HandIcons';
 import {
   forwardRef,
   memo,

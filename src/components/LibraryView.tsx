@@ -1,55 +1,98 @@
 import {
   ArrowUpRight,
+  Bookmark,
   Flag,
+  FolderPlus,
   Globe,
   Heart,
   Lock,
   MessageSquare,
   Search,
-} from 'lucide-react';
+} from './HandIcons';
 import { useMemo, useState } from 'react';
-import type { ExamBoard, PastPaper } from '../types';
+import type {
+  ExamBoard,
+  FolderColor,
+  PaperBookmark,
+  PastPaper,
+  StudyFolder,
+} from '../types';
+import {
+  computeFolderCounts,
+  filterPapersByFolder,
+  getFolderColorMeta,
+  type LibraryFolderFilter,
+} from '../utils/bookmarks';
 import { EXAM_BOARDS, filterPastPapers } from '../utils/papers';
+import { BookmarkFolderModal } from './BookmarkFolderModal';
 import { InkTick, InkUnderline, MessyNote } from './HandMarks';
 
 interface LibraryViewProps {
   papers: PastPaper[];
   loading?: boolean;
   currentUserId: string | null;
+  folders: StudyFolder[];
+  bookmarks: PaperBookmark[];
+  onSaveBookmark: (paper: PastPaper, folderId?: string) => Promise<void>;
+  onRemoveBookmark: (paperId: string) => Promise<void>;
+  onCreateFolder: (name: string, color: FolderColor) => Promise<StudyFolder | null>;
+  onDeleteFolder: (folderId: string) => Promise<void>;
   onOpenPaper: (paperId: string, focusComments?: boolean) => void;
   onOpenProfile: (ownerId: string) => void;
   onToggleLike: (paper: PastPaper) => Promise<void>;
   onToggleShare: (paperId: string, nextShared: boolean) => Promise<void>;
   onGoToUpload: () => void;
   onReportPaper?: (paper: PastPaper) => void;
+  onRequireAuth?: () => void;
 }
 
 export function LibraryView({
   papers,
   loading = false,
   currentUserId,
+  folders,
+  bookmarks,
+  onSaveBookmark,
+  onRemoveBookmark,
+  onCreateFolder,
+  onDeleteFolder,
   onOpenPaper,
   onOpenProfile,
   onToggleLike,
   onToggleShare,
   onGoToUpload,
   onReportPaper,
+  onRequireAuth,
 }: LibraryViewProps) {
   const [selectedBoard, setSelectedBoard] = useState<ExamBoard | 'All'>('All');
+  const [selectedFolder, setSelectedFolder] = useState<LibraryFolderFilter>('all');
   const [query, setQuery] = useState('');
   const [sharedOnly, setSharedOnly] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [likingId, setLikingId] = useState<string | null>(null);
+  const [modalState, setModalState] = useState<
+    { mode: 'assign'; paper: PastPaper } | { mode: 'manage'; paper: null } | null
+  >(null);
 
-  const filtered = useMemo(
-    () =>
-      filterPastPapers(papers, {
-        board: selectedBoard,
-        query,
-        sharedOnly,
-      }),
-    [papers, selectedBoard, query, sharedOnly]
+  const bookmarkByPaperId = useMemo(() => {
+    const map = new Map<string, PaperBookmark>();
+    for (const bm of bookmarks) map.set(bm.paperId, bm);
+    return map;
+  }, [bookmarks]);
+
+  const folderCounts = useMemo(
+    () => computeFolderCounts(folders, bookmarks),
+    [folders, bookmarks]
   );
+
+  const filtered = useMemo(() => {
+    const boardFiltered = filterPastPapers(papers, {
+      board: selectedBoard,
+      query,
+      sharedOnly,
+    });
+    return filterPapersByFolder(boardFiltered, bookmarks, selectedFolder);
+  }, [papers, selectedBoard, query, sharedOnly, bookmarks, selectedFolder]);
 
   const boardTabs: Array<ExamBoard | 'All'> = ['All', ...EXAM_BOARDS];
 
@@ -96,7 +139,7 @@ export function LibraryView({
       </div>
 
       {/* Filter Toolbar */}
-      <div className="flex flex-col gap-3 border-y border-slate-200 py-3.5 sm:py-4 xl:flex-row xl:items-center xl:justify-between">
+      <div className="paper-card flex flex-col gap-3 rounded-2xl p-3.5 sm:p-4 xl:flex-row xl:items-center xl:justify-between">
         <div
           role="tablist"
           aria-label="Filter papers by exam board"
@@ -138,7 +181,7 @@ export function LibraryView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search code or subject..."
-              className="w-full rounded-lg border border-slate-200 bg-white py-2.5 sm:py-2 pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
+              className="paper-control w-full rounded-lg py-2.5 sm:py-2 pl-9 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
             />
           </div>
 
@@ -146,15 +189,92 @@ export function LibraryView({
             type="button"
             aria-pressed={sharedOnly}
             onClick={() => setSharedOnly((prev) => !prev)}
-            className={`min-h-[42px] sm:min-h-0 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[42px] sm:min-h-0 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 ${
               sharedOnly
-                ? 'border-blue-800 bg-blue-50 text-blue-900'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                ? 'paper-btn-ink'
+                : 'paper-control text-slate-700 hover:text-slate-900'
             }`}
           >
             {sharedOnly ? 'Community Shared Only' : 'All Visibility'}
           </button>
         </div>
+      </div>
+
+      {/* Private Folders & Bookmarks Strip (swipeable on mobile/tablet) */}
+      <div
+        role="tablist"
+        aria-label="Private study folders"
+        className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedFolder === 'all'}
+          onClick={() => setSelectedFolder('all')}
+          className={`inline-flex min-h-[38px] sm:min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 touch-manipulation ${
+            selectedFolder === 'all'
+              ? 'paper-btn-ink'
+              : 'paper-control text-slate-700 hover:text-slate-900'
+          }`}
+        >
+          <span>All Papers</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={selectedFolder === 'saved'}
+          onClick={() => setSelectedFolder('saved')}
+          className={`inline-flex min-h-[38px] sm:min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 touch-manipulation ${
+            selectedFolder === 'saved'
+              ? 'paper-btn-ink'
+              : 'paper-control text-slate-700 hover:text-slate-900'
+          }`}
+        >
+          <Bookmark className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Saved</span>
+          <span className="font-mono text-[11px] tabular-nums opacity-75">
+            {folderCounts.totalSaved}
+          </span>
+        </button>
+
+        {folders.map((folder) => {
+          const active = selectedFolder === folder.id;
+          const colorMeta = getFolderColorMeta(folder.color);
+          return (
+            <button
+              key={folder.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSelectedFolder(folder.id)}
+              className={`inline-flex min-h-[38px] sm:min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 touch-manipulation ${
+                active
+                  ? 'paper-btn-ink'
+                  : 'paper-control text-slate-700 hover:text-slate-900'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full shrink-0 ${colorMeta.dotClass}`}
+              />
+              <span className="max-w-[140px] truncate">{folder.name}</span>
+              <span className="font-mono text-[11px] tabular-nums opacity-75">
+                {folderCounts.byFolderId[folder.id] ?? 0}
+              </span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          data-testid="manage-folders-btn"
+          onClick={() => setModalState({ mode: 'manage', paper: null })}
+          className="inline-flex min-h-[38px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border border-dashed border-slate-400/90 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-slate-900 hover:text-slate-900 dark:border-white/30 dark:text-slate-200 dark:hover:border-white whitespace-nowrap shrink-0 touch-manipulation"
+        >
+          <FolderPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Folders</span>
+        </button>
       </div>
 
       {/* Results Grid */}
@@ -167,7 +287,7 @@ export function LibraryView({
           {[0, 1].map((idx) => (
             <div
               key={idx}
-              className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 animate-pulse"
+              className="paper-card rounded-2xl p-4 sm:p-5 animate-pulse"
             >
               <div className="flex items-start gap-3.5 sm:gap-4">
                 <div className="h-24 w-[68px] sm:h-28 sm:w-20 shrink-0 rounded-lg bg-slate-200" />
@@ -185,7 +305,7 @@ export function LibraryView({
           ))}
         </div>
       ) : papers.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center">
+        <div className="paper-card rounded-2xl px-6 py-12 text-center">
           <p className="font-display text-base font-semibold text-slate-900">
             No shared past papers yet
           </p>
@@ -197,14 +317,14 @@ export function LibraryView({
             <button
               type="button"
               onClick={onGoToUpload}
-              className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="paper-btn-ink px-4 py-2 font-hand text-[17px] font-bold leading-none rounded-lg whitespace-nowrap shrink-0"
             >
               Upload Past Paper PDF
             </button>
           </div>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center">
+        <div className="paper-card rounded-2xl px-6 py-12 text-center">
           <p className="font-display text-base font-semibold text-slate-900">
             No matching past papers found
           </p>
@@ -217,17 +337,18 @@ export function LibraryView({
               type="button"
               onClick={() => {
                 setSelectedBoard('All');
+                setSelectedFolder('all');
                 setQuery('');
                 setSharedOnly(false);
               }}
-              className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
+              className="paper-control px-4 py-2 text-xs font-semibold text-slate-800 rounded-lg whitespace-nowrap shrink-0"
             >
               Clear Filters
             </button>
             <button
               type="button"
               onClick={onGoToUpload}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-800 rounded-lg hover:bg-blue-900 transition-colors whitespace-nowrap shrink-0"
+              className="paper-btn-ink px-4 py-2 font-hand text-[17px] font-bold leading-none rounded-lg whitespace-nowrap shrink-0"
             >
               Upload PDF
             </button>
@@ -246,11 +367,12 @@ export function LibraryView({
             const isOwner = Boolean(
               currentUserId && paper.ownerId && paper.ownerId === currentUserId
             );
+            const bookmark = bookmarkByPaperId.get(paper.id) ?? null;
 
             return (
               <article
                 key={paper.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all hover:border-slate-300 hover:shadow-[0_8px_24px_-12px_rgba(15,23,42,0.14)]"
+                className="paper-card paper-card-hover flex flex-col justify-between rounded-2xl border-l-[4px] border-l-slate-900/20 hover:border-l-[#dc2626] dark:border-l-white/25 dark:hover:border-l-[#ff5a5f] p-4 sm:p-5"
               >
                 <div className="flex items-start gap-3.5 sm:gap-4">
                   {/* Extracted Page Preview Thumbnail */}
@@ -332,32 +454,36 @@ export function LibraryView({
                   </div>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
-                  <div className="flex items-center gap-3.5">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t border-dashed border-slate-200 pt-3.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     {isOwner ? (
                       <button
                         type="button"
                         disabled={togglingId === paper.id}
                         onClick={() => handleShareClick(paper)}
+                        title={paper.isCommunityShared ? 'Community Shared' : 'Private Draft'}
                         aria-label={`Toggle community sharing for ${paper.title}`}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50 whitespace-nowrap shrink-0"
+                        className="inline-flex min-h-[36px] min-w-[28px] sm:min-h-0 sm:min-w-0 items-center justify-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50 whitespace-nowrap shrink-0 touch-manipulation"
                       >
                         {paper.isCommunityShared ? (
                           <>
                             <Globe className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                            <span>Community Shared</span>
+                            <span className="hidden lg:inline">Shared</span>
                           </>
                         ) : (
                           <>
                             <Lock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                            <span>Private Draft</span>
+                            <span className="hidden lg:inline">Private</span>
                           </>
                         )}
                       </button>
                     ) : (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+                      <span
+                        title="Community Shared"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 whitespace-nowrap shrink-0"
+                      >
                         <Globe className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                        <span>Community Shared</span>
+                        <span className="hidden lg:inline">Shared</span>
                       </span>
                     )}
 
@@ -371,7 +497,7 @@ export function LibraryView({
                       onClick={() => void handleLikeClick(paper)}
                       aria-pressed={Boolean(paper.likedByMe)}
                       aria-label={`Like ${paper.title}`}
-                      className={`inline-flex items-center gap-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      className={`inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
                         paper.likedByMe
                           ? 'text-red-600'
                           : 'text-slate-600 hover:text-slate-900'
@@ -392,11 +518,39 @@ export function LibraryView({
                       type="button"
                       onClick={() => onOpenPaper(paper.id, true)}
                       aria-label={`Open comments for ${paper.title}`}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+                      className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
                     >
                       <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="font-mono tabular-nums">
                         {paper.commentCount ?? 0}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid={`bookmark-paper-${paper.id}`}
+                      onClick={() => setModalState({ mode: 'assign', paper })}
+                      aria-pressed={Boolean(bookmark)}
+                      aria-label={
+                        bookmark
+                          ? `Manage bookmark folder for ${paper.title}`
+                          : `Save ${paper.title} to a folder`
+                      }
+                      title={bookmark ? 'Saved — tap to change folder' : 'Save to folder'}
+                      className={`inline-flex min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+                        bookmark
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`h-3.5 w-3.5 ${
+                          bookmark ? 'fill-amber-500/80 text-amber-700 dark:fill-amber-400/70 dark:text-amber-400' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="hidden 2xl:inline">
+                        {bookmark ? 'Saved' : 'Save'}
                       </span>
                     </button>
 
@@ -406,10 +560,10 @@ export function LibraryView({
                         onClick={() => onReportPaper(paper)}
                         aria-label={`Report or request takedown for ${paper.title}`}
                         title="Report / Takedown"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-red-700 transition-colors whitespace-nowrap shrink-0"
+                        className="inline-flex min-h-[36px] min-w-[32px] sm:min-h-0 sm:min-w-0 items-center justify-center gap-1 text-xs font-medium text-slate-500 hover:text-red-700 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
                       >
                         <Flag className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span className="hidden sm:inline">Report</span>
+                        <span className="hidden 2xl:inline">Report</span>
                       </button>
                     )}
                   </div>
@@ -418,7 +572,7 @@ export function LibraryView({
                     type="button"
                     onClick={() => onOpenPaper(paper.id)}
                     aria-label={`Open ${paper.title} in Paper Studio`}
-                    className="inline-flex w-full sm:w-auto min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    className="paper-btn-ink inline-flex w-full sm:w-auto min-h-[40px] sm:min-h-[34px] items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 font-hand text-[16px] font-bold leading-none tracking-wide rounded-lg whitespace-nowrap shrink-0 touch-manipulation"
                   >
                     <span>Open in Studio</span>
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -428,6 +582,28 @@ export function LibraryView({
             );
           })}
         </div>
+      )}
+
+      {modalState && (
+        <BookmarkFolderModal
+          paper={modalState.paper}
+          mode={modalState.mode}
+          isSignedIn={Boolean(currentUserId)}
+          folders={folders}
+          folderCounts={folderCounts.byFolderId}
+          existingBookmark={
+            modalState.paper ? bookmarkByPaperId.get(modalState.paper.id) ?? null : null
+          }
+          onClose={() => setModalState(null)}
+          onSaveToFolder={onSaveBookmark}
+          onRemoveBookmark={onRemoveBookmark}
+          onCreateFolder={onCreateFolder}
+          onDeleteFolder={async (folderId) => {
+            await onDeleteFolder(folderId);
+            if (selectedFolder === folderId) setSelectedFolder('saved');
+          }}
+          onRequireAuth={onRequireAuth}
+        />
       )}
     </section>
   );

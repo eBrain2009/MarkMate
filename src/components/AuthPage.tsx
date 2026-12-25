@@ -7,13 +7,13 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { Eye, EyeOff, Loader2, MailCheck } from 'lucide-react';
+import { AiCheckBurstMark, Eye, EyeOff, Loader2, MailCheck } from './HandIcons';
 import { useState, type FormEvent } from 'react';
 import { auth, googleProvider } from '../firebase';
-import authEditorialDeskImg from '../assets/images/auth_editorial_desk_1796232702795.jpg';
+import { LiveAuthDesk } from './LiveAuthDesk';
 import { MarkMateLogo } from './MarkMateLogo';
 import { ThemeToggle } from './ThemeToggle';
-import { InkTick, InkUnderline, MessyNote } from './HandMarks';
+import { InkHighlight, InkTick, InkUnderline, MessyNote } from './HandMarks';
 import { NON_AFFILIATION_DISCLAIMER } from '../utils/compliance';
 import type { LegalPageId } from '../utils/routing';
 import type { ThemeMode } from '../utils/theme';
@@ -74,7 +74,6 @@ export function AuthPage({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
-  const [imgFailed, setImgFailed] = useState(false);
 
   async function handleGoogleAuth() {
     setErrorMsg(null);
@@ -149,9 +148,23 @@ export function AuthPage({
 
   return (
     <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 bg-white text-slate-900">
-      {/* Left Minimal Form Column */}
-      <div className="lg:col-span-6 flex flex-col justify-between px-5 py-4 sm:px-10 lg:px-14 lg:py-5">
-        <header className="flex items-center justify-between gap-4">
+      {/* Left Form Column on subtle dot-grid paper backdrop */}
+      <div className="relative lg:col-span-6 flex flex-col justify-between overflow-hidden px-5 py-4 sm:px-10 lg:px-14 lg:py-6">
+        <div
+          aria-hidden="true"
+          className="landing-hero-dots pointer-events-none absolute inset-0 opacity-45"
+          style={{
+            backgroundImage:
+              'radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px)',
+            backgroundSize: '22px 22px',
+            maskImage:
+              'linear-gradient(to bottom, rgba(0,0,0,0.85), rgba(0,0,0,0.22) 80%, transparent)',
+            WebkitMaskImage:
+              'linear-gradient(to bottom, rgba(0,0,0,0.85), rgba(0,0,0,0.22) 80%, transparent)',
+          }}
+        />
+
+        <header className="relative z-10 flex items-center justify-between gap-4">
           {onBackToHome ? (
             <button
               type="button"
@@ -169,7 +182,7 @@ export function AuthPage({
               <button
                 type="button"
                 onClick={onBackToHome}
-                className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap shrink-0"
+                className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
               >
                 Home
               </button>
@@ -177,9 +190,9 @@ export function AuthPage({
             <button
               type="button"
               onClick={onExplorePublic}
-              className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap shrink-0"
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline underline-offset-4 whitespace-nowrap shrink-0"
             >
-              Browse Public Library
+              Browse Library
             </button>
             <ThemeToggle
               theme={theme}
@@ -190,7 +203,7 @@ export function AuthPage({
           </div>
         </header>
 
-        <main className="mx-auto my-auto w-full max-w-[360px] py-3">
+        <main className="relative z-10 mx-auto my-auto w-full max-w-[388px] py-4">
           {currentUser && !currentUser.emailVerified ? (
             <div className="space-y-4">
               <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-blue-800">
@@ -251,25 +264,46 @@ export function AuthPage({
               </div>
             </div>
           ) : (
-            <div className="space-y-3.5">
+            <div className="space-y-4">
               <div>
-                <h1 className="font-display text-xl font-bold tracking-tight text-slate-900 text-balance">
+                <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <AiCheckBurstMark className="check-burst-spin h-4 w-4 shrink-0 text-[#dc2626] dark:text-[#ff5a5f]" />
+                  <span className="font-mono text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                    5 exam boards · 150 free/mo
+                  </span>
+                  <MessyNote tone="green" rotate={-3} className="text-lg whitespace-nowrap">
+                    {mode === 'signin' ? 'welcome back!' : 'start free!'}
+                  </MessyNote>
+                </div>
+
+                <h1 className="font-display text-2xl sm:text-[1.85rem] font-bold tracking-[-0.028em] text-slate-900 text-balance leading-[1.2]">
                   {mode === 'signin' ? (
-                    <>
-                      Sign in to{' '}
-                      <InkUnderline tone="red">MarkMate</InkUnderline>
-                    </>
+                    <span className="inline-flex flex-wrap items-center gap-x-2">
+                      <span>Sign in to</span>
+                      <InkHighlight tone="amber">
+                        <InkUnderline tone="red">
+                          <span className="font-hand text-[1.16em] font-bold tracking-normal">
+                            MarkMate
+                          </span>
+                        </InkUnderline>
+                      </InkHighlight>
+                    </span>
                   ) : (
-                    <>
-                      Create your{' '}
-                      <InkUnderline tone="green">account</InkUnderline>
-                    </>
+                    <span className="inline-flex flex-wrap items-center gap-x-2">
+                      <span>Create your</span>
+                      <InkHighlight tone="green">
+                        <span className="font-hand text-[1.16em] font-bold tracking-normal">
+                          account
+                        </span>
+                      </InkHighlight>
+                      <InkTick size={24} className="-ml-0.5 -translate-y-0.5" />
+                    </span>
                   )}
                 </h1>
-                <p className="mt-1 text-xs text-slate-600">
+                <p className="mt-2 text-xs leading-relaxed text-slate-600">
                   {mode === 'signin'
-                    ? 'Free Preview mode for all users. Paid Pro unlocks Stable ($0.02/page).'
-                    : 'Preview is free for all users. Pro is $20/mo for 1,000 Stable pages.'}
+                    ? '1 credit = 1 page checked. Pick up right where your marked scripts left off.'
+                    : 'Start with 150 free credits every month (1 credit = 1 page). Upgrade to Pro anytime for 1,000 credits.'}
                 </p>
               </div>
 
@@ -290,8 +324,8 @@ export function AuthPage({
                   }}
                   className={`rounded-md py-2 sm:py-1.5 text-xs font-semibold transition-colors ${
                     mode === 'signin'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-slate-900 border border-slate-200 dark:bg-[#222222] dark:border-[#333333]'
+                      : 'text-slate-600 hover:text-slate-900 border border-transparent'
                   }`}
                 >
                   Sign In
@@ -307,8 +341,8 @@ export function AuthPage({
                   }}
                   className={`rounded-md py-2 sm:py-1.5 text-xs font-semibold transition-colors ${
                     mode === 'signup'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-slate-900 border border-slate-200 dark:bg-[#222222] dark:border-[#333333]'
+                      : 'text-slate-600 hover:text-slate-900 border border-transparent'
                   }`}
                 >
                   Create Account
@@ -392,7 +426,7 @@ export function AuthPage({
                       type="text"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="e.g. Dr. Nadira Khan"
+                      placeholder="Muhammad Ibrahim"
                       className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:py-1.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
                     />
                   </div>
@@ -412,7 +446,7 @@ export function AuthPage({
                     autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@university.edu"
+                    placeholder="you@gmail.com"
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:py-1.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
                   />
                 </div>
@@ -495,7 +529,7 @@ export function AuthPage({
           )}
         </main>
 
-        <footer className="space-y-1.5 text-[11px] text-slate-500 pt-2">
+        <footer className="relative z-10 space-y-1.5 text-[11px] text-slate-500 pt-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {onBackToHome && (
@@ -544,40 +578,8 @@ export function AuthPage({
         </footer>
       </div>
 
-      {/* Right Minimal Editorial Side Picture */}
-      <aside
-        aria-label="Editorial study desk preview"
-        className="hidden lg:block lg:col-span-6 relative h-full min-h-0 overflow-hidden bg-slate-200"
-      >
-        {!imgFailed ? (
-          <img
-            src={authEditorialDeskImg}
-            alt="Minimalist stacked examination booklets and matte black fountain pen on a calm slate desk"
-            decoding="async"
-            onError={() => setImgFailed(true)}
-            className="absolute inset-0 block h-full w-full object-cover object-center"
-          />
-        ) : (
-          <div className="absolute inset-0 h-full w-full bg-gradient-to-br from-slate-200 via-slate-100 to-slate-300" />
-        )}
-
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/15 to-transparent" />
-
-        <div className="absolute bottom-7 left-8 right-8 text-white">
-          <div className="mb-2 inline-flex items-center gap-1.5">
-            <InkTick size={22} />
-            <MessyNote tone="green" rotate={-3} className="text-3xl text-[#4ade80]">
-              marked properly!
-            </MessyNote>
-          </div>
-          <p className="font-display text-lg font-semibold tracking-tight text-balance max-w-md">
-            Examiner-grade feedback grounded in syllabus marking schemes.
-          </p>
-          <p className="mt-1.5 text-xs text-slate-200">
-            Cambridge CAIE · Edexcel · OCR · IB · WJEC
-          </p>
-        </div>
-      </aside>
+      {/* Right Interactive Handwritten Drafting Mat Preview */}
+      <LiveAuthDesk />
     </div>
   );
 }

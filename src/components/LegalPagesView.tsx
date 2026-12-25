@@ -7,7 +7,7 @@ import {
   Scale,
   Send,
   Shield,
-} from 'lucide-react';
+} from './HandIcons';
 import { useState, type FormEvent } from 'react';
 import { parseApiJsonResponse } from '../utils/apiResponse';
 import {
@@ -120,7 +120,7 @@ export function LegalPagesView({
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-slate-900/80 bg-[#fffdf8] px-3 py-1.5 font-hand text-[1.02rem] font-bold leading-none text-slate-900 shadow-[2px_2px_0_rgba(15,23,42,0.14)] transition-all hover:-rotate-1 hover:border-[#dc2626] hover:text-[#dc2626] dark:border-white/25 dark:bg-[#111111] dark:text-slate-100 dark:shadow-[2px_2px_0_rgba(255,255,255,0.08)] dark:hover:border-[#ff5a5f] dark:hover:text-[#ff5a5f] whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{backLabel}</span>
@@ -187,7 +187,7 @@ export function LegalPagesView({
                   <InkHighlight tone="amber" className="text-slate-900 font-medium">
                     MarkMate Pro charges strictly for software tools
                   </InkHighlight>{' '}
-                  — including AI examiner feedback, OCR coordinate grounding, canvas annotation &amp; handwriting tools, PDF export formatting, and accuracy analytics. Paid plans do <strong>not</strong> sell, license, or charge for access to or downloading of third-party examination papers or official mark schemes. Preview mode remains free for all users.
+                  — including AI examiner feedback, OCR coordinate grounding, canvas annotation &amp; handwriting tools, PDF export formatting, and accuracy analytics. Paid plans do <strong>not</strong> sell, license, or charge for access to or downloading of third-party examination papers or official mark schemes. The Free Tier includes 150 monthly credits (1 credit = 1 page).
                 </p>
               </section>
 
@@ -237,13 +237,13 @@ export function LegalPagesView({
 
               <section className="space-y-2.5 text-sm leading-relaxed text-slate-700">
                 <h2 className="font-display text-base font-bold text-slate-900">
-                  6. Eligibility, Preview Status &amp; Liability
+                  6. Eligibility, Credits &amp; Liability
                 </h2>
                 <p>
                   <strong>Minimum Age:</strong> You must meet the minimum digital consent age in your jurisdiction (at least 13 years old, or older where required by local law) or have verifiable parent/guardian consent to create an account.
                 </p>
                 <p>
-                  <strong>As-Is Service:</strong> MarkMate is currently offered in active Preview alongside Stable tools on an &ldquo;as-is&rdquo; and &ldquo;as-available&rdquo; basis without warranties of uninterrupted availability. To the maximum extent permitted by applicable law in {COUNTRY_PLACEHOLDER}, MarkMate&apos;s aggregate liability is limited to amounts paid by you in the preceding 3 months.
+                  <strong>As-Is Service &amp; Monthly Credits:</strong> MarkMate provides Free Tier accounts (150 credits/month) and MarkMate Pro ($20/month for 1,000 credits, where 1 credit = 1 checked page) on an &ldquo;as-is&rdquo; and &ldquo;as-available&rdquo; basis. Monthly credits expire exactly 1 month from your subscription or cycle start date and do not roll over. To the maximum extent permitted by applicable law in {COUNTRY_PLACEHOLDER}, MarkMate&apos;s aggregate liability is limited to amounts paid by you in the preceding 3 months.
                 </p>
               </section>
             </>
@@ -277,7 +277,7 @@ export function LegalPagesView({
                     <strong>Study Uploads &amp; Canvas Work:</strong> Uploaded PDF pages, photographed handwritten papers, drawings, text notes, and AI examiner check annotations/feedback.
                   </li>
                   <li>
-                    <strong>Usage &amp; Billing State:</strong> Monthly Stable page usage count, check history ledger, and Dodo Payments checkout/subscription reference IDs (MarkMate does not store raw payment card numbers).
+                    <strong>Usage &amp; Billing State:</strong> Monthly page credit usage (1 credit = 1 page), check history ledger, cycle expiration dates, and Dodo Payments checkout/subscription reference IDs (MarkMate does not store raw payment card numbers).
                   </li>
                 </ul>
               </section>
@@ -293,7 +293,7 @@ export function LegalPagesView({
                   <li><strong>Firebase (Google):</strong> Authentication and Firestore user/paper persistence.</li>
                   <li><strong>Cloudflare:</strong> Edge hosting, Workers API routing, D1/R2 storage (where configured), and security filtering.</li>
                   <li><strong>OpenRouter:</strong> Vision &amp; reasoning model API processing uploaded script pages during AI Check requests.</li>
-                  <li><strong>Tavily:</strong> Optional web search grounding to locate public syllabus marking context during Stable checks.</li>
+                  <li><strong>DeepSeek Web Search:</strong> Optional web search grounding to locate public syllabus and marking scheme context during AI checks.</li>
                   <li><strong>Dodo Payments:</strong> Subscription billing, invoices, taxes, and customer portal management.</li>
                 </ul>
               </section>
@@ -533,7 +533,7 @@ export function LegalPagesView({
                   1. MarkMate Pro Subscription &amp; Monthly Credit Resets
                 </h2>
                 <p>
-                  <strong>MarkMate Pro</strong> ($20/month) provides a monthly software usage allowance of up to 1,000 Stable AI Examiner pages (priced at $0.02 per checked page). Unused Stable page credits reset at the end of each monthly billing cycle and do not roll over. Preview mode remains free for all users regardless of plan status.
+                  <strong>MarkMate Pro</strong> ($20/month) provides 1,000 monthly credits (1 credit = 1 checked page, $0.02 per credit). Credits expire exactly 1 month after your subscription start date and do not roll over. Free Tier accounts receive 150 credits per month (1 credit = 1 page), which also expire after 1 month.
                 </p>
               </section>
 
@@ -542,7 +542,7 @@ export function LegalPagesView({
                   2. How to Cancel Anytime
                 </h2>
                 <p>
-                  You can cancel renewal at any time with zero cancellation fees. Open <strong>Plan &amp; Usage</strong> in MarkMate and click <strong>Manage Billing &amp; Invoices</strong> to launch the Dodo Payments Customer Portal, where you can view invoices, update payment cards, or cancel your upcoming cycle. You keep remaining Pro credits until your active billing period ends.
+                  You can cancel renewal at any time with zero cancellation fees. Open <strong>Plan &amp; Usage</strong> in MarkMate and click <strong>Manage Billing &amp; Invoices</strong> to launch the Dodo Payments Customer Portal, where you can view invoices, update payment cards, or cancel your upcoming cycle. You keep remaining Pro credits until your 1-month billing period expires.
                 </p>
               </section>
 
@@ -551,7 +551,7 @@ export function LegalPagesView({
                   3. Refund Eligibility via Dodo Payments
                 </h2>
                 <p>
-                  If you were billed by mistake, experienced a duplicate charge, or encountered a technical outage that prevented you from using Stable credits within 7 days of renewal (with minimal or zero credits used), contact{' '}
+                  If you were billed by mistake, experienced a duplicate charge, or encountered a technical outage that prevented you from using your monthly credits within 7 days of renewal (with minimal or zero credits used), contact{' '}
                   <span className="font-mono text-slate-900">{SUPPORT_EMAIL_PLACEHOLDER}</span> with your account email and Dodo session/payment ID. Approved refunds are processed back to your original payment method via Dodo Payments.
                 </p>
               </section>

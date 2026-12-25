@@ -1,10 +1,4 @@
 import {
-  annotateNvidiaPageBatch,
-  isNvidiaNimConfigured,
-  runNvidiaExaminerCheck,
-  runNvidiaMarkScheme,
-} from '../server/nvidiaNimService.ts';
-import {
   annotatePaperPageBatch,
   runExaminerCheckWithWebSearch,
   searchPaperMarkScheme,
@@ -12,7 +6,6 @@ import {
 import type {
   AiModelPreference,
   ExamBoard,
-  ExaminerCheckMode,
   PageOcrLayout,
   PastPaper,
 } from '../types.ts';
@@ -24,7 +17,7 @@ import {
   verifyPaymentOwnership,
   verifyProProductMatch,
 } from './dodoValidation.ts';
-import { isTavilyConfigured } from './freeWebSearch.ts';
+import { isDeepSeekSearchConfigured } from './freeWebSearch.ts';
 import { sanitizeOcrLayout } from './ocrGrounding.ts';
 import {
   classifySafeApiError,
@@ -42,15 +35,15 @@ import {
   type CloudflareStorageEnv,
   type StoragePaperRow,
 } from './cloudflareStorage.ts';
+import {
+  handleCloudflareDataRequest,
+  persistProActivationToD1,
+} from './cloudflareDataApi.ts';
 
 export interface EdgeRuntimeEnv extends CloudflareStorageEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
-  NVIDIA_NIM_API_KEY?: string;
-  NVIDIA_NIM_BASE_URL?: string;
-  NVIDIA_NIM_MODEL?: string;
-  NVIDIA_NIM_VISION_MODEL?: string;
-  TAVILY_API_KEY?: string;
+  DEEPSEEK_API_KEY?: string;
   APP_URL?: string;
   DODO_PAYMENTS_API_KEY?: string;
   DODO_PRO_PRODUCT_ID?: string;
@@ -351,7 +344,7 @@ export async function handleEdgeApiRequest(
     sanitizeSecretValue(env.FIREBASE_WEB_API_KEY) || defaultFirebaseApiKey;
 
   if (pathname === '/api/health' && method === 'GET') {
-    const tavilyReady = isTavilyConfigured(env.TAVILY_API_KEY);
+    const webSearchReady = isDeepSeekSearchConfigured(env.DEEPSEEK_API_KEY);
     const storage = getCloudflareStorageStatus(env);
     return jsonResponse({
       ok: true,
@@ -359,14 +352,28 @@ export async function handleEdgeApiRequest(
       storage,
       aiProvider: 'openrouter',
       aiModel: normalizeOpenRouterModel(env.OPENROUTER_MODEL),
-      nvidiaNimConfigured: isNvidiaNimConfigured(env),
-      webSearchConfigured: tavilyReady,
-      webSearchProvider: tavilyReady ? 'tavily' : 'fallback',
+      webSearchConfigured: webSearchReady,
+      webSearchProvider: webSearchReady ? 'deepseek' : 'fallback',
     });
   }
 
   if (pathname === '/api/storage/status' && method === 'GET') {
     return jsonResponse(getCloudflareStorageStatus(env));
+  }
+
+  const dataResponse = await handleCloudflareDataRequest({
+    request,
+    pathname,
+    method,
+    env,
+    verifyUser: () =>
+      verifyFirebaseIdTokenEdge(
+        request.headers.get('Authorization'),
+        firebaseApiKey
+      ),
+  });
+  if (dataResponse) {
+    return dataResponse;
   }
 
   if (pathname === '/api/storage/papers' && method === 'GET') {
@@ -546,6 +553,24 @@ export async function handleEdgeApiRequest(
       await env.PAPERS_BUCKET.put(r2Key, decoded.bytes, {
         httpMetadata: { contentType: decoded.contentType },
       });
+      if (env.DB) {
+        const keyCol = variant === 'annotated' ? 'annotated_r2_key' : 'original_r2_key';
+        await env.DB.prepare(
+          `INSERT INTO paper_pages (
+            paper_id, page_number, owner_id, is_community_shared, ${keyCol}
+          ) VALUES (?, ?, ?, 0, ?)
+          ON CONFLICT(paper_id, page_number) DO UPDATE SET ${keyCol} = excluded.${keyCol}`
+        )
+          .bind(paperId, pageNumber, verifiedUser.uid, r2Key)
+          .run();
+        if (variant === 'original' && pageNumber === 1) {
+          await env.DB.prepare(
+            `UPDATE papers SET cover_r2_key = ? WHERE id = ? AND owner_id = ?`
+          )
+            .bind(r2Key, paperId, verifiedUser.uid)
+            .run();
+        }
+      }
       return jsonResponse({
         ok: true,
         r2Key,
@@ -583,9 +608,37 @@ export async function handleEdgeApiRequest(
     } catch {
       return jsonResponse({ error: 'Invalid webhook JSON.' }, 400);
     }
+    const eventType = parsed.type || 'unknown';
+    if (
+      env.DB &&
+      (eventType === 'payment.succeeded' ||
+        eventType === 'subscription.active' ||
+        eventType === 'subscription.renewed')
+    ) {
+      const metadata = parsed.data?.metadata as Record<string, unknown> | undefined;
+      const firebaseUid =
+        typeof metadata?.firebase_uid === 'string' ? metadata.firebase_uid.trim() : '';
+      if (firebaseUid) {
+        await persistProActivationToD1(env, {
+          uid: firebaseUid,
+          dodoSessionId:
+            typeof parsed.data?.checkout_session_id === 'string'
+              ? parsed.data.checkout_session_id
+              : undefined,
+          dodoPaymentId:
+            typeof parsed.data?.payment_id === 'string'
+              ? parsed.data.payment_id
+              : undefined,
+          dodoSubscriptionId:
+            typeof parsed.data?.subscription_id === 'string'
+              ? parsed.data.subscription_id
+              : undefined,
+        });
+      }
+    }
     return jsonResponse({
       received: true,
-      eventType: parsed.type || 'unknown',
+      eventType,
     });
   }
 
@@ -765,6 +818,13 @@ export async function handleEdgeApiRequest(
         }
 
         if (isDodoPaidStatus(paymentStatus)) {
+          await persistProActivationToD1(env, {
+            uid: verifiedUser.uid,
+            dodoSessionId: sessionId,
+            dodoPaymentId: resolvedPaymentId,
+            dodoSubscriptionId: resolvedSubId,
+            dodoCustomerId: resolvedCustomerId,
+          });
           return jsonResponse({
             verified: true,
             status: 'active',
@@ -839,13 +899,21 @@ export async function handleEdgeApiRequest(
         }
 
         if (isDodoPaidStatus(payment.status)) {
+          const resolvedSubId =
+            payment.subscription_id ?? payment.subscription_ids?.[0] ?? undefined;
+          await persistProActivationToD1(env, {
+            uid: verifiedUser.uid,
+            dodoSessionId: payment.checkout_session_id ?? payment.payment_id,
+            dodoPaymentId: payment.payment_id,
+            dodoSubscriptionId: resolvedSubId,
+            dodoCustomerId: payment.customer?.customer_id,
+          });
           return jsonResponse({
             verified: true,
             status: 'active',
             sessionId: payment.checkout_session_id ?? payment.payment_id,
             paymentId: payment.payment_id,
-            subscriptionId:
-              payment.subscription_id ?? payment.subscription_ids?.[0] ?? undefined,
+            subscriptionId: resolvedSubId,
             customerId: payment.customer?.customer_id,
           });
         }
@@ -900,6 +968,12 @@ export async function handleEdgeApiRequest(
       }
 
       if (isDodoPaidStatus(sub.status)) {
+        await persistProActivationToD1(env, {
+          uid: verifiedUser.uid,
+          dodoSessionId: sub.subscription_id,
+          dodoSubscriptionId: sub.subscription_id,
+          dodoCustomerId: sub.customer?.customer_id,
+        });
         return jsonResponse({
           verified: true,
           status: 'active',
@@ -974,6 +1048,12 @@ export async function handleEdgeApiRequest(
           ) {
             continue;
           }
+          await persistProActivationToD1(env, {
+            uid: verifiedUser.uid,
+            dodoSessionId: sub.subscription_id,
+            dodoSubscriptionId: sub.subscription_id,
+            dodoCustomerId: customer.customer_id,
+          });
           return jsonResponse({
             verified: true,
             status: 'active',
@@ -1084,7 +1164,6 @@ export async function handleEdgeApiRequest(
       sampleImages?: unknown;
       focusNote?: unknown;
       aiModelPreference?: unknown;
-      checkMode?: unknown;
     }>(request);
 
     if (!body?.paper) {
@@ -1101,32 +1180,20 @@ export async function handleEdgeApiRequest(
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
-    const checkMode: ExaminerCheckMode =
-      body.checkMode === 'preview' ? 'preview' : 'full';
 
     try {
-      const result =
-        checkMode === 'preview'
-          ? await runNvidiaMarkScheme({
-              paper: paperStub,
-              sampleImages,
-              focusNote,
-              env,
-            })
-          : await searchPaperMarkScheme({
-              paper: paperStub,
-              sampleImages,
-              focusNote,
-              aiModelPreference,
-              env,
-            });
+      const result = await searchPaperMarkScheme({
+        paper: paperStub,
+        sampleImages,
+        focusNote,
+        aiModelPreference,
+        env,
+      });
       return jsonResponse(result);
     } catch (err) {
       const { status, message } = classifySafeApiError(
         err,
-        checkMode === 'preview'
-          ? 'Preview mark scheme check failed. Please try again.'
-          : 'Stable mark scheme check failed. Please try again.'
+        'Mark scheme check failed. Please try again.'
       );
       return jsonResponse({ error: message }, status);
     }
@@ -1157,7 +1224,6 @@ export async function handleEdgeApiRequest(
       }>;
       focusNote?: unknown;
       aiModelPreference?: unknown;
-      checkMode?: unknown;
     }>(request);
 
     if (!body?.paper || !Array.isArray(body.pages) || body.pages.length === 0) {
@@ -1209,34 +1275,21 @@ export async function handleEdgeApiRequest(
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
-    const checkMode: ExaminerCheckMode =
-      body.checkMode === 'preview' ? 'preview' : 'full';
 
     try {
-      const pageResults =
-        checkMode === 'preview'
-          ? await annotateNvidiaPageBatch({
-              paper: paperStub,
-              markSchemeSummary,
-              pages: validPages,
-              focusNote,
-              env,
-            })
-          : await annotatePaperPageBatch({
-              paper: paperStub,
-              markSchemeSummary,
-              pages: validPages,
-              focusNote,
-              aiModelPreference,
-              env,
-            });
+      const pageResults = await annotatePaperPageBatch({
+        paper: paperStub,
+        markSchemeSummary,
+        pages: validPages,
+        focusNote,
+        aiModelPreference,
+        env,
+      });
       return jsonResponse({ pageResults });
     } catch (err) {
       const { status, message } = classifySafeApiError(
         err,
-        checkMode === 'preview'
-          ? 'Preview check failed on this batch. Please try again.'
-          : 'Stable check failed on this batch. Please try again.'
+        'Examiner check failed on this batch. Please try again.'
       );
       return jsonResponse({ error: message }, status);
     }
@@ -1264,7 +1317,6 @@ export async function handleEdgeApiRequest(
       ocrLayout?: unknown;
       focusNote?: unknown;
       aiModelPreference?: unknown;
-      checkMode?: unknown;
     }>(request);
 
     const pageNumber = Number(body?.pageNumber);
@@ -1288,38 +1340,24 @@ export async function handleEdgeApiRequest(
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
-    const checkMode: ExaminerCheckMode =
-      body.checkMode === 'preview' ? 'preview' : 'full';
 
     const ocrLayout = sanitizeOcrLayout(body.ocrLayout);
 
     try {
-      const result =
-        checkMode === 'preview'
-          ? await runNvidiaExaminerCheck({
-              paper: paperStub,
-              pageNumber,
-              pageImageDataUrl: body.rasterImageDataUrl,
-              ocrLayout,
-              focusNote,
-              env,
-            })
-          : await runExaminerCheckWithWebSearch({
-              paper: paperStub,
-              pageNumber,
-              pageImageDataUrl: body.rasterImageDataUrl,
-              ocrLayout,
-              focusNote,
-              aiModelPreference,
-              env,
-            });
+      const result = await runExaminerCheckWithWebSearch({
+        paper: paperStub,
+        pageNumber,
+        pageImageDataUrl: body.rasterImageDataUrl,
+        ocrLayout,
+        focusNote,
+        aiModelPreference,
+        env,
+      });
       return jsonResponse(result);
     } catch (err) {
       const { status, message } = classifySafeApiError(
         err,
-        checkMode === 'preview'
-          ? 'Preview check failed. Please try again.'
-          : 'Stable check failed. Please try again.'
+        'Examiner check failed. Please try again.'
       );
       return jsonResponse({ error: message }, status);
     }

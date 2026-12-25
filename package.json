@@ -9,7 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "cf:migrate": "wrangler d1 execute markmate-db --remote --file=migrations/0001_cloudflare_d1.sql",
+    "cf:deploy": "npm run build && wrangler deploy",
+    "cf:dev": "npm run build && wrangler dev"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

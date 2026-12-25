@@ -95,8 +95,14 @@ html.dark .bg-white\/95 {
 html.dark .bg-white\/90 {
   background-color: rgba(10, 10, 10, 0.92);
 }
+html.dark .bg-white\/85 {
+  background-color: rgba(10, 10, 10, 0.88);
+}
 html.dark .bg-white\/80 {
   background-color: rgba(10, 10, 10, 0.85);
+}
+html.dark .bg-white\/70 {
+  background-color: rgba(10, 10, 10, 0.78);
 }
 
 html.dark .bg-slate-50 {
@@ -126,12 +132,7 @@ html.dark .bg-slate-200\/70 {
   background-color: #1c1c1c;
 }
 
-/* Preview banner & landing CTA band stay jet black with crisp white text */
-html.dark .app-preview-banner {
-  background-color: #050505;
-  border-color: #1f1f1f;
-  color: #f5f5f5;
-}
+/* Landing CTA band stays jet black with crisp white text */
 html.dark .landing-cta-band {
   background-color: #0a0a0a;
   color: #ffffff;
@@ -145,19 +146,19 @@ html.dark .bg-slate-900\/90 {
 }
 
 /* Primary CTAs & active nav pills invert crisply to white on jet black */
-html.dark .bg-slate-900:not(section):not(.app-preview-banner),
+html.dark .bg-slate-900:not(section),
 html.dark .bg-blue-800 {
   background-color: #ffffff;
   color: #000000;
 }
-html.dark .bg-slate-900:not(section):not(.app-preview-banner):hover,
-html.dark .hover\:bg-slate-800:not(section):not(.app-preview-banner):hover,
+html.dark .bg-slate-900:not(section):hover,
+html.dark .hover\:bg-slate-800:not(section):hover,
 html.dark .bg-blue-800:hover,
 html.dark .hover\:bg-blue-900:hover {
   background-color: #e5e5e5;
   color: #000000;
 }
-html.dark .bg-slate-900.text-white:not(section):not(.app-preview-banner),
+html.dark .bg-slate-900.text-white:not(section),
 html.dark .bg-blue-800.text-white {
   color: #000000;
 }
@@ -361,6 +362,11 @@ html.dark .studio-toolbar-track {
   background-color: #0f0f0f;
   border-color: #242424;
 }
+html.dark .studio-toolbar-track button[aria-pressed="true"] {
+  background-color: #ffffff;
+  color: #09090b;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
 
 /* Inputs & placeholders */
 html.dark input,
@@ -417,6 +423,114 @@ html.dark .landing-hero-dots {
 html.dark .markmate-mark-rect {
   stroke: #333333;
   stroke-width: 1.5;
+}
+
+/* Unified Paper-and-Ink Workspace Design System */
+.workspace-dot-bg {
+  background-color: #f6f4ef;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.065) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+html.dark .workspace-dot-bg {
+  background-color: #000000;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.paper-card {
+  background-color: #fffdf8;
+  border: 1.5px solid rgba(15, 23, 42, 0.78);
+  box-shadow: 3px 3px 0 rgba(15, 23, 42, 0.11);
+}
+
+html.dark .paper-card {
+  background-color: #0c0c0c;
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 3px 3px 0 rgba(255, 255, 255, 0.06);
+}
+
+.paper-card-hover {
+  transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+}
+
+.paper-card-hover:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 rgba(15, 23, 42, 0.16);
+}
+
+html.dark .paper-card-hover:hover {
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow: 4px 4px 0 rgba(255, 255, 255, 0.1);
+}
+
+.paper-sidebar {
+  background-color: #fffdf8;
+  border-right: 1.5px solid rgba(15, 23, 42, 0.78);
+}
+
+html.dark .paper-sidebar {
+  background-color: #060606;
+  border-right-color: rgba(255, 255, 255, 0.18);
+}
+
+.paper-topbar {
+  background-color: rgba(255, 253, 248, 0.94);
+  border-bottom: 1.5px solid rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(10px);
+}
+
+html.dark .paper-topbar {
+  background-color: rgba(0, 0, 0, 0.92);
+  border-bottom-color: rgba(255, 255, 255, 0.18);
+}
+
+.paper-bottombar {
+  background-color: rgba(255, 253, 248, 0.96);
+  border-top: 1.5px solid rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(12px);
+}
+
+html.dark .paper-bottombar {
+  background-color: rgba(6, 6, 6, 0.96);
+  border-top-color: rgba(255, 255, 255, 0.18);
+}
+
+.paper-control {
+  background-color: #fffdf8;
+  border: 1.5px solid rgba(15, 23, 42, 0.72);
+  box-shadow: 2px 2px 0 rgba(15, 23, 42, 0.1);
+}
+
+html.dark .paper-control {
+  background-color: #111111;
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 2px 2px 0 rgba(255, 255, 255, 0.06);
+}
+
+.paper-btn-ink {
+  background-color: #0f172a;
+  color: #ffffff;
+  border: 1.5px solid #0f172a;
+  box-shadow: 2px 2px 0 rgba(15, 23, 42, 0.24);
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.paper-btn-ink:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 rgba(220, 38, 38, 0.42);
+}
+
+html.dark .paper-btn-ink {
+  background-color: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+  box-shadow: 2px 2px 0 rgba(255, 255, 255, 0.2);
+}
+
+html.dark .paper-btn-ink:hover {
+  background-color: #f5f5f5;
+  box-shadow: 3px 3px 0 rgba(255, 90, 95, 0.55);
 }
 
 /* Slightly soften bright white PDF exam sheets for comfortable nighttime viewing without inverting ink colors */
@@ -574,10 +688,459 @@ html.dark .text-\[\#d97706\] {
   color: #facc15;
 }
 
+/* Live self-marking examiner ink animations (pure CSS, 60fps, looping) */
+.live-ink-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation-duration: 9.2s;
+  animation-iteration-count: infinite;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  animation-fill-mode: both;
+}
+.live-ink-note {
+  opacity: 0;
+  transform-origin: left bottom;
+  animation-duration: 9.2s;
+  animation-iteration-count: infinite;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: both;
+}
+.live-ink-wrong {
+  animation: live-wrong-dim 9.2s ease infinite both;
+}
+.live-ink-wrong-2 {
+  animation: live-wrong-dim-2 9.2s ease infinite both;
+}
+
+.live-strike-1 { animation-name: live-draw-step-1; }
+.live-note-1   { animation-name: live-pop-step-1; }
+.live-circle-2 { animation-name: live-draw-step-2; }
+.live-under-3  { animation-name: live-draw-step-3; }
+.live-strike-4 { animation-name: live-draw-step-4; }
+.live-note-4   { animation-name: live-pop-step-4; }
+.live-tick-5   { animation-name: live-draw-step-5; }
+.live-note-5   { animation-name: live-pop-step-5; }
+
+/* Step 1: Cross out "Grabe" -> scribble "Grade" */
+@keyframes live-draw-step-1 {
+  0%, 8%   { stroke-dashoffset: 1; opacity: 1; }
+  14%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes live-pop-step-1 {
+  0%, 13%  { opacity: 0; transform: translateY(4px) scale(0.86) rotate(-5deg); }
+  18%, 89% { opacity: 1; transform: translateY(0) scale(1) rotate(-5deg); }
+  95%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-5deg); }
+}
+@keyframes live-wrong-dim {
+  0%, 9%   { opacity: 1; }
+  15%, 89% { opacity: 0.48; }
+  95%, 100%{ opacity: 1; }
+}
+
+/* Step 2: Circle "mark schemes" */
+@keyframes live-draw-step-2 {
+  0%, 21%  { stroke-dashoffset: 1; opacity: 1; }
+  29%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+
+/* Step 3: Wavy underline "red-ink" */
+@keyframes live-draw-step-3 {
+  0%, 30%  { stroke-dashoffset: 1; opacity: 1; }
+  37%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+
+/* Step 4: Cross out "fedbak" -> scribble "feedback" */
+@keyframes live-draw-step-4 {
+  0%, 39%  { stroke-dashoffset: 1; opacity: 1; }
+  45%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes live-pop-step-4 {
+  0%, 44%  { opacity: 0; transform: translateY(4px) scale(0.86) rotate(-4deg); }
+  49%, 89% { opacity: 1; transform: translateY(0) scale(1) rotate(-4deg); }
+  95%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-4deg); }
+}
+@keyframes live-wrong-dim-2 {
+  0%, 40%  { opacity: 1; }
+  46%, 89% { opacity: 0.48; }
+  95%, 100%{ opacity: 1; }
+}
+
+/* Step 5: Green tick + "fixed!" */
+@keyframes live-draw-step-5 {
+  0%, 51%  { stroke-dashoffset: 1; opacity: 1; }
+  57%, 89% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes live-pop-step-5 {
+  0%, 55%  { opacity: 0; transform: translateY(3px) scale(0.82) rotate(-6deg); }
+  60%, 89% { opacity: 1; transform: translateY(0) scale(1) rotate(-6deg); }
+  95%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-6deg); }
+}
+
+/* Replay snappy on card hover so it feels tactile */
+.live-examiner-group:hover .live-ink-path,
+.live-examiner-group:hover .live-ink-note,
+.live-examiner-group:hover .live-ink-wrong,
+.live-examiner-group:hover .live-ink-wrong-2 {
+  animation-duration: 7.4s;
+}
+
+/* Live examiner checking overlay animations (pure CSS, 60fps, looping) */
+.check-burst-spin {
+  animation: check-burst-rotate 10s linear infinite;
+  transform-origin: center center;
+}
+@keyframes check-burst-rotate {
+  0%   { transform: rotate(0deg) scale(1); }
+  50%  { transform: rotate(180deg) scale(1.06); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+.check-scan-beam {
+  animation: check-scan-sweep 3.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+@keyframes check-scan-sweep {
+  0%   { transform: translateY(-10%); opacity: 0; }
+  10%  { opacity: 1; }
+  88%  { opacity: 1; }
+  100% { transform: translateY(1080%); opacity: 0; }
+}
+
+.check-ink-stroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation-duration: 6.4s;
+  animation-iteration-count: infinite;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  animation-fill-mode: both;
+}
+.check-ink-label {
+  opacity: 0;
+  animation-duration: 6.4s;
+  animation-iteration-count: infinite;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: both;
+}
+
+.check-ink-1 { animation-name: check-draw-1; }
+.check-lbl-1 { animation-name: check-pop-1; }
+.check-ink-2 { animation-name: check-draw-2; }
+.check-ink-3 { animation-name: check-draw-3; }
+.check-ink-4 { animation-name: check-draw-4; }
+.check-lbl-4 { animation-name: check-pop-4; }
+.check-ink-5 { animation-name: check-draw-5; }
+.check-lbl-5 { animation-name: check-pop-5; }
+.check-ink-6 { animation-name: check-draw-6; }
+.check-lbl-6 { animation-name: check-pop-6; }
+
+@keyframes check-draw-1 {
+  0%, 4%   { stroke-dashoffset: 1; opacity: 1; }
+  14%, 86% { stroke-dashoffset: 0; opacity: 1; }
+  94%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes check-pop-1 {
+  0%, 10%  { opacity: 0; transform: translateY(4px) scale(0.84) rotate(-5deg); }
+  16%, 86% { opacity: 1; transform: translateY(0) scale(1) rotate(-5deg); }
+  94%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-5deg); }
+}
+@keyframes check-draw-2 {
+  0%, 18%  { stroke-dashoffset: 1; opacity: 1; }
+  29%, 86% { stroke-dashoffset: 0; opacity: 1; }
+  94%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes check-draw-3 {
+  0%, 30%  { stroke-dashoffset: 1; opacity: 1; }
+  39%, 86% { stroke-dashoffset: 0; opacity: 1; }
+  94%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes check-draw-4 {
+  0%, 42%  { stroke-dashoffset: 1; opacity: 1; }
+  50%, 86% { stroke-dashoffset: 0; opacity: 1; }
+  94%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes check-pop-4 {
+  0%, 48%  { opacity: 0; transform: translateX(-4px) scale(0.86) rotate(4deg); }
+  54%, 86% { opacity: 1; transform: translateX(0) scale(1) rotate(4deg); }
+  94%, 100%{ opacity: 0; transform: translateX(2px) scale(0.95) rotate(4deg); }
+}
+@keyframes check-draw-5 {
+  0%, 56%  { stroke-dashoffset: 1; opacity: 1; }
+  66%, 86% { stroke-dashoffset: 0; opacity: 1; }
+  94%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes check-pop-5 {
+  0%, 62%  { opacity: 0; transform: translateY(4px) scale(0.82) rotate(-7deg); }
+  68%, 86% { opacity: 1; transform: translateY(0) scale(1) rotate(-7deg); }
+  94%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-7deg); }
+}
+@keyframes check-draw-6 {
+  0%, 68%  { stroke-dashoffset: 1; opacity: 1; }
+  76%, 86% { stroke-dashoffset: 0; opacity: 1; }
+  94%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes check-pop-6 {
+  0%, 73%  { opacity: 0; transform: translateY(3px) scale(0.85) rotate(-6deg); }
+  78%, 86% { opacity: 1; transform: translateY(0) scale(1) rotate(-6deg); }
+  94%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-6deg); }
+}
+
+.check-ink-bar-stripe {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.22) 0px,
+    rgba(255, 255, 255, 0.22) 8px,
+    transparent 8px,
+    transparent 16px
+  );
+  background-size: 23px 23px;
+  animation: check-stripe-scroll 0.9s linear infinite;
+}
+@keyframes check-stripe-scroll {
+  0%   { background-position: 0 0; }
+  100% { background-position: 23px 0; }
+}
+
+.check-ring-spin {
+  animation: check-burst-rotate 1.4s linear infinite;
+}
+
+.check-tip-fade {
+  animation: check-tip-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes check-tip-in {
+  0%   { opacity: 0; transform: translateY(4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Landing page live self-marking examiner reel (10.8s smooth loop) ── */
+.hero-ink-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation-duration: 10.8s;
+  animation-iteration-count: infinite;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  animation-fill-mode: both;
+}
+.hero-ink-pop {
+  opacity: 0;
+  animation-duration: 10.8s;
+  animation-iteration-count: infinite;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: both;
+}
+.hero-ink-dim {
+  animation-duration: 10.8s;
+  animation-iteration-count: infinite;
+  animation-timing-function: ease;
+  animation-fill-mode: both;
+}
+
+/* Headline self-marking: slash "guessed" -> "marked!", underline "real examiner", tick */
+.h-strike-path { animation-name: h-draw-strike; }
+.h-strike-dim  { animation-name: h-dim-word; }
+.h-strike-note { animation-name: h-pop-marked; }
+.h-under-path  { animation-name: h-draw-under; }
+.h-tick-path   { animation-name: h-draw-tick; }
+
+@keyframes h-draw-strike {
+  0%, 6%   { stroke-dashoffset: 1; opacity: 1; }
+  13%, 91% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes h-dim-word {
+  0%, 7%   { opacity: 1; }
+  14%, 91% { opacity: 0.48; }
+  96%, 100%{ opacity: 1; }
+}
+@keyframes h-pop-marked {
+  0%, 12%  { opacity: 0; transform: translateY(6px) scale(0.84) rotate(-5deg); }
+  18%, 91% { opacity: 1; transform: translateY(0) scale(1) rotate(-5deg); }
+  96%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-5deg); }
+}
+@keyframes h-draw-under {
+  0%, 19%  { stroke-dashoffset: 1; opacity: 1; }
+  28%, 91% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes h-draw-tick {
+  0%, 27%  { stroke-dashoffset: 1; opacity: 1; }
+  34%, 91% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+
+/* Ruled exam script live marking steps 1..5 */
+.hs-path-1 { animation-name: hs-d1; }
+.hs-pop-1  { animation-name: hs-p1; }
+.hs-path-2 { animation-name: hs-d2; }
+.hs-dim-2  { animation-name: hs-dim2; }
+.hs-pop-2  { animation-name: hs-p2; }
+.hs-path-3 { animation-name: hs-d3; }
+.hs-pop-3  { animation-name: hs-p3; }
+.hs-pop-4  { animation-name: hs-p4; }
+.hs-path-4 { animation-name: hs-d4; }
+.hs-path-5 { animation-name: hs-d5; }
+.hs-pop-5  { animation-name: hs-p5; }
+
+.hs-scan-beam {
+  animation: hs-scan-pass 10.8s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+}
+@keyframes hs-scan-pass {
+  0%, 2%   { transform: translateY(-14%); opacity: 0; }
+  6%       { opacity: 0.9; }
+  50%      { opacity: 0.85; }
+  56%, 100%{ transform: translateY(840%); opacity: 0; }
+}
+
+@keyframes hs-d1 {
+  0%, 7%   { stroke-dashoffset: 1; opacity: 1; }
+  14%, 90% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hs-p1 {
+  0%, 12%  { opacity: 0; transform: translateY(4px) scale(0.84) rotate(-6deg); }
+  17%, 90% { opacity: 1; transform: translateY(0) scale(1) rotate(-6deg); }
+  95%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-6deg); }
+}
+
+@keyframes hs-d2 {
+  0%, 19%  { stroke-dashoffset: 1; opacity: 1; }
+  26%, 90% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hs-dim2 {
+  0%, 20%  { opacity: 1; }
+  26%, 90% { opacity: 0.45; }
+  95%, 100%{ opacity: 1; }
+}
+@keyframes hs-p2 {
+  0%, 25%  { opacity: 0; transform: translateY(5px) scale(0.86) rotate(-3deg); }
+  30%, 90% { opacity: 1; transform: translateY(0) scale(1) rotate(-3deg); }
+  95%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-3deg); }
+}
+
+@keyframes hs-d3 {
+  0%, 33%  { stroke-dashoffset: 1; opacity: 1; }
+  41%, 90% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hs-p3 {
+  0%, 39%  { opacity: 0; transform: translateX(6px) scale(0.85) rotate(5deg); }
+  44%, 90% { opacity: 1; transform: translateX(0) scale(1) rotate(5deg); }
+  95%, 100%{ opacity: 0; transform: translateX(2px) scale(0.95) rotate(5deg); }
+}
+
+@keyframes hs-d4 {
+  0%, 45%  { stroke-dashoffset: 1; opacity: 1; }
+  52%, 90% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hs-p4 {
+  0%, 43%  { opacity: 0; transform: translateY(5px); }
+  49%, 90% { opacity: 1; transform: translateY(0); }
+  95%, 100%{ opacity: 0; transform: translateY(-2px); }
+}
+
+@keyframes hs-d5 {
+  0%, 54%  { stroke-dashoffset: 1; opacity: 1; }
+  62%, 90% { stroke-dashoffset: 0; opacity: 1; }
+  95%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hs-p5 {
+  0%, 56%  { opacity: 0; transform: scale(1.38) rotate(12deg); }
+  61%      { opacity: 1; transform: scale(0.94) rotate(6deg); }
+  64%, 90% { opacity: 1; transform: scale(1) rotate(7deg); }
+  95%, 100%{ opacity: 0; transform: scale(0.92) rotate(7deg); }
+}
+
+/* Subtitle live self-marking typo correction */
+.hero-sub-strike { animation-name: hsub-draw; }
+.hero-sub-dim    { animation-name: hsub-dim; }
+.hero-sub-note   { animation-name: hsub-pop; }
+.hero-sub-circle { animation-name: hsub-circ; }
+.hero-sub-under  { animation-name: hsub-und; }
+
+@keyframes hsub-und {
+  0%, 36%  { stroke-dashoffset: 1; opacity: 1; }
+  43%, 91% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hsub-circ {
+  0%, 42%  { stroke-dashoffset: 1; opacity: 1; }
+  50%, 91% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hsub-draw {
+  0%, 51%  { stroke-dashoffset: 1; opacity: 1; }
+  58%, 91% { stroke-dashoffset: 0; opacity: 1; }
+  96%, 100%{ stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes hsub-dim {
+  0%, 52%  { opacity: 1; }
+  58%, 91% { opacity: 0.45; }
+  96%, 100%{ opacity: 1; }
+}
+@keyframes hsub-pop {
+  0%, 57%  { opacity: 0; transform: translateY(4px) scale(0.84) rotate(-4deg); }
+  62%, 91% { opacity: 1; transform: translateY(0) scale(1) rotate(-4deg); }
+  96%, 100%{ opacity: 0; transform: translateY(-2px) scale(0.95) rotate(-4deg); }
+}
+
+/* Subtle breathing replay speed-up on hover */
+.hero-live-reel:hover .hero-ink-path,
+.hero-live-reel:hover .hero-ink-pop,
+.hero-live-reel:hover .hero-ink-dim,
+.hero-live-reel:hover .hs-scan-beam {
+  animation-duration: 8.4s;
+}
+
+/* Gentle live pulse on step circle rings in How It Works */
+.pipe-circle-ring {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: pipe-ring-sketch 8.5s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+}
+@keyframes pipe-ring-sketch {
+  0%, 72%, 100% { stroke-dashoffset: 0; }
+  82%           { stroke-dashoffset: 1; }
+  94%           { stroke-dashoffset: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .live-ink-path,
+  .check-ink-stroke,
+  .hero-ink-path,
+  .pipe-circle-ring {
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+    animation: none !important;
+  }
+  .live-ink-note,
+  .check-ink-label,
+  .hero-ink-pop {
+    opacity: 1 !important;
+    animation: none !important;
+  }
+  .live-ink-wrong,
+  .live-ink-wrong-2,
+  .hero-ink-dim {
+    opacity: 0.5 !important;
+    animation: none !important;
+  }
+  .check-burst-spin,
+  .check-scan-beam,
+  .check-ink-bar-stripe,
+  .check-ring-spin,
+  .hs-scan-beam {
+    animation: none !important;
+    opacity: 0 !important;
   }
 }

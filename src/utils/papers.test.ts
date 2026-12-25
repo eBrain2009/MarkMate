@@ -78,6 +78,66 @@ test('sanitizeAnnotations clamps coordinates within 0..1000 canvas bounds', () =
   assert.equal(result[0].tone, 'awarded');
 });
 
+test('sanitizeAnnotations preserves strike, highlight, sanitized correction, and graph colors', () => {
+  const longFix = `  +3\n\t${'x'.repeat(95)}  `;
+  const result = sanitizeAnnotations([
+    {
+      kind: 'strike',
+      x: 320,
+      y: 410,
+      width: 110,
+      height: 30,
+      markCode: 'A0',
+      label: 'Sign slip',
+      correction: longFix,
+      tone: 'deducted',
+    },
+    {
+      kind: 'highlight',
+      x: 280,
+      y: 220,
+      width: 160,
+      height: 32,
+      label: 'Key formula',
+      tone: 'guidance',
+    },
+    {
+      kind: 'graph',
+      x: 420,
+      y: 680,
+      label: 'Corrected curve',
+      tone: 'guidance',
+      graphSpec: {
+        xMin: -4,
+        xMax: 4,
+        yMin: -4,
+        yMax: 4,
+        series: [
+          { expression: 'x^2', color: 'emerald' },
+          { expression: '2*x', color: 'blue' },
+          { expression: '-x', color: 'amber' },
+          { expression: 'x+1', color: 'green' },
+        ],
+      },
+    },
+  ]);
+
+  assert.equal(result[0].kind, 'strike');
+  assert.equal(result[0].correction?.includes('\n'), false);
+  assert.equal(result[0].correction?.includes('\t'), false);
+  assert.equal(result[0].correction?.length, 80);
+  assert.ok(result[0].correction?.startsWith('+3 '));
+
+  assert.equal(result[1].kind, 'highlight');
+  assert.equal(result[1].correction, undefined);
+
+  assert.equal(result[2].kind, 'graph');
+  assert.deepEqual(
+    result[2].graphSpec?.series.map((s) => s.color),
+    ['emerald', 'blue', 'amber', 'green']
+  );
+});
+
 test('summarizePageScore caps awarded marks at maxMarks and totals accurately', () => {
   const summary = summarizePageScore([
     { question: '1(a)', awardedMarks: 3, maxMarks: 3, schemePoints: [], examinerNote: '' },

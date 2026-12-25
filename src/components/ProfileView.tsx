@@ -10,7 +10,7 @@ import {
   Heart,
   Lock,
   MessageSquare,
-} from 'lucide-react';
+} from './HandIcons';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   subscribePublicProfile,
@@ -188,7 +188,7 @@ export function ProfileView({
           <button
             type="button"
             onClick={onGoToUpload}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            className="paper-btn-ink inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Share Past Paper</span>
@@ -197,7 +197,7 @@ export function ProfileView({
       </div>
 
       {/* YouTube-style Channel Banner + Header Card */}
-      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+      <div className="paper-card rounded-2xl">
         <div
           className={`relative h-24 sm:h-32 w-full overflow-hidden rounded-t-[15px] bg-gradient-to-r ${activeTheme.bannerClass}`}
           aria-hidden="true"
@@ -498,7 +498,7 @@ export function ProfileView({
       {/* Tab Body */}
       {channelTab === 'about' ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+          <div className="paper-card lg:col-span-7 rounded-2xl p-6 space-y-4">
             <h2 className="font-display text-base font-semibold text-slate-900">
               Channel Overview
             </h2>
@@ -526,7 +526,7 @@ export function ProfileView({
             </div>
           </div>
 
-          <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+          <div className="paper-card lg:col-span-5 rounded-2xl p-6 space-y-3">
             <h2 className="font-display text-base font-semibold text-slate-900">
               Channel Stats
             </h2>
@@ -565,7 +565,7 @@ export function ProfileView({
           </div>
         </div>
       ) : visiblePapers.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center">
+        <div className="paper-card rounded-2xl px-6 py-12 text-center">
           <p className="font-display text-base font-semibold text-slate-900">
             {channelTab === 'annotated'
               ? 'No annotated scripts yet'
@@ -580,7 +580,7 @@ export function ProfileView({
             <button
               type="button"
               onClick={onGoToUpload}
-              className="mt-5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+              className="paper-btn-ink mt-5 rounded-lg px-4 py-2 text-sm font-medium"
             >
               Upload Past Paper PDF
             </button>
@@ -599,7 +599,7 @@ export function ProfileView({
             return (
               <article
                 key={paper.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-slate-300"
+                className="paper-card paper-card-hover flex flex-col justify-between rounded-2xl p-5"
               >
                 <div className="flex items-start gap-4">
                   <div className="h-28 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">

@@ -67,6 +67,8 @@ export function sanitizeAnnotations(
     'tick',
     'cross',
     'circle',
+    'strike',
+    'highlight',
     'underline',
     'note',
     'stamp',
@@ -80,6 +82,14 @@ export function sanitizeAnnotations(
     const tone =
       item.tone && validTones.has(item.tone) ? item.tone : 'guidance';
     const graphSpec = kind === 'graph' ? sanitizeGraphSpec(item.graphSpec) : undefined;
+    const rawCorrection =
+      typeof item.correction === 'string'
+        ? item.correction
+            .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 80)
+        : '';
 
     return {
       id: item.id || `ann-${idx + 1}`,
@@ -100,6 +110,7 @@ export function sanitizeAnnotations(
       ...(typeof item.anchorText === 'string' && item.anchorText.trim()
         ? { anchorText: item.anchorText.trim().slice(0, 100) }
         : {}),
+      ...(rawCorrection ? { correction: rawCorrection } : {}),
       ...(typeof item.ocrGrounded === 'boolean'
         ? { ocrGrounded: item.ocrGrounded }
         : {}),

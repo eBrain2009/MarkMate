@@ -10,7 +10,7 @@ import {
   RotateCw,
   SlidersHorizontal,
   Trash2,
-} from 'lucide-react';
+} from './HandIcons';
 import {
   useRef,
   useState,

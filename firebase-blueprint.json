@@ -505,6 +505,91 @@
         "transcript",
         "createdAt"
       ]
+    },
+    "StudyFolder": {
+      "title": "StudyFolder",
+      "description": "Private user-created folder for organizing bookmarked past papers.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "color": {
+          "type": "string",
+          "enum": ["slate", "red", "blue", "emerald", "amber"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "name", "color", "createdAt", "updatedAt"]
+    },
+    "PaperBookmark": {
+      "title": "PaperBookmark",
+      "description": "Private user bookmark linking a past paper to an optional study folder.",
+      "type": "object",
+      "properties": {
+        "paperId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "folderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "paperTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "board": {
+          "type": "string",
+          "enum": ["Cambridge CAIE", "Edexcel", "OCR", "IB", "WJEC"]
+        },
+        "paperCode": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "paperId",
+        "userId",
+        "paperTitle",
+        "board",
+        "paperCode",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -519,6 +604,14 @@
     "/users/{userId}/speakingSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/SpeakingSession" },
       "description": "User's private English speaking exam practice history and AI evaluation marks."
+    },
+    "/users/{userId}/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/StudyFolder" },
+      "description": "User's private study folders for organizing saved past papers."
+    },
+    "/users/{userId}/bookmarks/{paperId}": {
+      "schema": { "$ref": "#/entities/PaperBookmark" },
+      "description": "User's private saved past paper bookmarks and folder assignments."
     },
     "/publicProfiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },

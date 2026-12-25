@@ -16,7 +16,7 @@ import {
   Type,
   Undo2,
   X,
-} from 'lucide-react';
+} from './HandIcons';
 import {
   forwardRef,
   memo,
@@ -256,6 +256,7 @@ interface PageSheetProps {
   fontSize: number;
   fontFamily: SolveFontFamily;
   zoomPct: number;
+  penOnly: boolean;
   editingText: EditingTextState | null;
   selectedId: string | null;
   onActivatePage: (pageNumber: number) => void;
@@ -279,6 +280,7 @@ const ReadWritePageSheet = memo(function ReadWritePageSheet({
   fontSize,
   fontFamily,
   zoomPct,
+  penOnly,
   editingText,
   selectedId,
   onActivatePage,
@@ -299,14 +301,24 @@ const ReadWritePageSheet = memo(function ReadWritePageSheet({
   const textAreaRef = useRef<HTMLTextAreaElement | null>(null);
   const [svgWidthPx, setSvgWidthPx] = useState(760);
 
-  // Live in-flight gesture state (renders smoothly without committing history per frame)
+  // Live in-flight gesture state (renders smoothly via rAF batching without committing history per frame)
   const [draftStroke, setDraftStroke] = useState<StrokeSolveElement | null>(null);
+  const rafIdRef = useRef<number | null>(null);
   const gestureRef = useRef<
     | { kind: 'stroke'; data: StrokeSolveElement }
     | { kind: 'erase'; lastPt: NormPoint; erasedIds: Set<string> }
     | { kind: 'move'; id: string; startPt: NormPoint; origElements: SolveElement[] }
     | null
   >(null);
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, []);
 
   const isEditingOnPage = editingText?.pageNumber === page.pageNumber;
 
@@ -363,6 +375,8 @@ const ReadWritePageSheet = memo(function ReadWritePageSheet({
 
   function handlePointerDown(e: ReactPointerEvent<SVGSVGElement>) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    // Palm rejection: when Pen Only is enabled, let finger touches scroll the PDF naturally
+    if (penOnly && e.pointerType === 'touch' && activeTool !== 'select') return;
     onActivatePage(page.pageNumber);
 
     const pt = toNorm(e.clientX, e.clientY);
@@ -457,22 +471,54 @@ const ReadWritePageSheet = memo(function ReadWritePageSheet({
   function handlePointerMove(e: ReactPointerEvent<SVGSVGElement>) {
     const gesture = gestureRef.current;
     if (!gesture) return;
-    const pt = toNorm(e.clientX, e.clientY);
-    if (!pt) return;
+    if (penOnly && e.pointerType === 'touch') return;
 
     if (gesture.kind === 'stroke') {
-      if (appendStrokePointIfDistinct(gesture.data.points, pt, 0.5)) {
-        setDraftStroke({ ...gesture.data, points: [...gesture.data.points] });
+      const nativeEvt = e.nativeEvent as PointerEvent & {
+        getCoalescedEvents?: () => PointerEvent[];
+      };
+      const samples =
+        typeof nativeEvt.getCoalescedEvents === 'function'
+          ? nativeEvt.getCoalescedEvents()
+          : [];
+      let added = false;
+      if (samples.length > 0) {
+        for (const s of samples) {
+          const sp = toNorm(s.clientX, s.clientY);
+          if (sp && appendStrokePointIfDistinct(gesture.data.points, sp, 0.45)) {
+            added = true;
+          }
+        }
+      } else {
+        const pt = toNorm(e.clientX, e.clientY);
+        if (pt && appendStrokePointIfDistinct(gesture.data.points, pt, 0.45)) {
+          added = true;
+        }
+      }
+
+      if (added && rafIdRef.current === null) {
+        rafIdRef.current = window.requestAnimationFrame(() => {
+          rafIdRef.current = null;
+          if (gestureRef.current?.kind === 'stroke') {
+            setDraftStroke({
+              ...gestureRef.current.data,
+              points: [...gestureRef.current.data.points],
+            });
+          }
+        });
       }
       return;
     }
+
+    const pt = toNorm(e.clientX, e.clientY);
+    if (!pt) return;
 
     if (gesture.kind === 'erase') {
       const hits = findElementsHitByEraserSegment(
         elements,
         gesture.lastPt,
         pt,
-        24
+        28
       );
       gesture.lastPt = pt;
       const newlyHit = hits.filter((id) => !gesture.erasedIds.has(id));
@@ -503,6 +549,10 @@ const ReadWritePageSheet = memo(function ReadWritePageSheet({
     const gesture = gestureRef.current;
     if (!gesture) return;
     gestureRef.current = null;
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -513,10 +563,10 @@ const ReadWritePageSheet = memo(function ReadWritePageSheet({
 
     if (gesture.kind === 'stroke') {
       const pt = toNorm(e.clientX, e.clientY);
-      if (pt) appendStrokePointIfDistinct(gesture.data.points, pt, 0.5);
+      if (pt) appendStrokePointIfDistinct(gesture.data.points, pt, 0.45);
       const finished: StrokeSolveElement = {
         ...gesture.data,
-        points: simplifyStrokePoints(gesture.data.points, 0.85),
+        points: simplifyStrokePoints(gesture.data.points, 0.8),
       };
       setDraftStroke(null);
       onCommitElements(page.pageNumber, [...elements, finished]);
@@ -617,9 +667,13 @@ const ReadWritePageSheet = memo(function ReadWritePageSheet({
           className={`absolute inset-0 h-full w-full select-none ${
             activeTool === 'select'
               ? 'cursor-default touch-auto'
-              : activeTool === 'text'
-                ? 'cursor-text touch-none'
-                : 'cursor-crosshair touch-none'
+              : penOnly
+                ? activeTool === 'text'
+                  ? 'cursor-text touch-pan-y'
+                  : 'cursor-crosshair touch-pan-y'
+                : activeTool === 'text'
+                  ? 'cursor-text touch-none'
+                  : 'cursor-crosshair touch-none'
           }`}
         >
           {elements.map((el) => {
@@ -684,7 +738,7 @@ const ReadWritePageSheet = memo(function ReadWritePageSheet({
               style={{
                 color: editingText.color,
                 fontFamily: resolveSolveFontCss(editingText.fontFamily),
-                fontSize: `${Math.max(11, editingText.fontSize * liveScale)}px`,
+                fontSize: `${Math.max(svgWidthPx < 520 ? 16 : 11, editingText.fontSize * liveScale)}px`,
                 lineHeight: 1.28,
               }}
             />
@@ -725,6 +779,32 @@ export const ReadWriteDocView = forwardRef<
   const [fontFamily, setFontFamily] = useState<SolveFontFamily>('sans');
   const [guidePattern, setGuidePattern] = useState<PageGuidePattern>('none');
   const [zoomPct, setZoomPct] = useState<number>(100);
+  const [penOnly, setPenOnly] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('markmate_pen_only_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [showMobileOptions, setShowMobileOptions] = useState<boolean>(false);
+
+  function handleTogglePenOnly() {
+    setPenOnly((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('markmate_pen_only_v1', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      setNotice(
+        next
+          ? 'Pen-only mode on: rest your palm and scroll with your finger while drawing with a stylus.'
+          : 'Touch drawing enabled: draw with finger or stylus.'
+      );
+      return next;
+    });
+  }
 
   const [selectedRef, setSelectedRef] = useState<{
     pageNumber: number;
@@ -1104,122 +1184,160 @@ export const ReadWriteDocView = forwardRef<
 
   return (
     <section aria-label="Read and write editor" className="space-y-3">
-      {/* Google-Docs-Style Simple Single-Row Sticky Menu Bar */}
-      <div
-        role="toolbar"
-        aria-label="Document editing tools"
-        className="sticky top-12 lg:top-[5.75rem] z-20 rounded-2xl border border-slate-200/90 bg-white/95 backdrop-blur-md px-2.5 py-1.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] overflow-x-auto subtle-scrollbar"
-      >
-        <div className="flex items-center justify-between gap-2 min-w-max">
-          {/* Left: Back + Undo/Redo */}
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (editingText) commitActiveTextEditor();
-                onBackToModes();
-              }}
-              className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
-              title="Back to Read & Write / AI Check"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Modes</span>
-            </button>
+      {/* Sticky Paper-and-Ink Editing Bar (larger touch targets on phone & tablet) */}
+      <div className="sticky top-12 lg:top-[5.75rem] z-20 space-y-2">
+        <div
+          role="toolbar"
+          aria-label="Document editing tools"
+          className="paper-card rounded-2xl px-2 py-1.5 sm:px-2.5 touch-manipulation"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+            {/* Left: Back + Undo/Redo */}
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (editingText) commitActiveTextEditor();
+                  onBackToModes();
+                }}
+                className="inline-flex h-[34px] min-w-[34px] sm:h-8 sm:min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 sm:px-2 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap touch-manipulation"
+                title="Back to Read & Write / AI Check"
+              >
+                <ArrowLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Modes</span>
+              </button>
 
-            <span aria-hidden="true" className="mx-1 h-4 w-px bg-slate-200" />
+              <span aria-hidden="true" className="mx-0.5 sm:mx-1 h-4 w-px bg-slate-200" />
 
-            <button
-              type="button"
-              onClick={handleUndo}
-              disabled={activeHistory.past.length === 0}
-              aria-label="Undo"
-              title="Undo (Ctrl+Z)"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 transition-colors"
-            >
-              <Undo2 className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={handleRedo}
-              disabled={activeHistory.future.length === 0}
-              aria-label="Redo"
-              title="Redo (Ctrl+Y)"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 transition-colors"
-            >
-              <Redo2 className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          {/* Center: Core Simple Tools + Color + Font/Size + Zoom */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div className="studio-toolbar-track inline-flex items-center gap-0.5 rounded-xl bg-slate-100 p-0.5 ring-1 ring-inset ring-slate-200/70">
-              {(
-                [
-                  { id: 'select', label: 'Select', icon: MousePointer2 },
-                  { id: 'pen', label: 'Pen', icon: PenTool },
-                  { id: 'highlighter', label: 'Highlight', icon: Highlighter },
-                  { id: 'text', label: 'Text', icon: Type },
-                  { id: 'eraser', label: 'Erase', icon: Eraser },
-                ] as const
-              ).map((tool) => {
-                const Icon = tool.icon;
-                const active = activeTool === tool.id;
-                return (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    aria-label={tool.label}
-                    aria-pressed={active}
-                    title={tool.label}
-                    onClick={() => {
-                      if (editingText) commitActiveTextEditor();
-                      setActiveTool(tool.id);
-                      if (tool.id !== 'select') setSelectedRef(null);
-                    }}
-                    className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-all whitespace-nowrap ${
-                      active
-                        ? 'bg-white text-blue-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden lg:inline">{tool.label}</span>
-                  </button>
-                );
-              })}
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={activeHistory.past.length === 0}
+                aria-label="Undo"
+                title="Undo (Ctrl+Z)"
+                className="inline-flex h-[34px] w-[34px] sm:h-8 sm:w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 transition-colors touch-manipulation"
+              >
+                <Undo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={activeHistory.future.length === 0}
+                aria-label="Redo"
+                title="Redo (Ctrl+Y)"
+                className="inline-flex h-[34px] w-[34px] sm:h-8 sm:w-8 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 transition-colors touch-manipulation"
+              >
+                <Redo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
 
-            {/* Minimal Color Dots */}
-            <div
-              role="group"
-              aria-label="Ink and text color"
-              className="hidden sm:inline-flex items-center gap-1 px-1"
-            >
-              {DOC_INK_SWATCHES.map((swatch) => {
-                const active = activeColor === swatch.hex;
-                return (
-                  <button
-                    key={swatch.hex}
-                    type="button"
-                    aria-label={swatch.label}
-                    aria-pressed={active}
-                    title={swatch.label}
-                    onClick={() => {
-                      setActiveColor(swatch.hex);
-                      if (editingText) {
-                        setEditingText({ ...editingText, color: swatch.hex });
-                      }
-                    }}
-                    className={`h-4 w-4 rounded-full transition-transform ${
-                      active
-                        ? 'ring-2 ring-blue-700 ring-offset-1 scale-105'
-                        : 'ring-1 ring-slate-300/80 hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: swatch.hex }}
-                  />
-                );
-              })}
-            </div>
+            {/* Center: Core Simple Tools + Color + Font/Size + Zoom + Pen Only */}
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <div className="studio-toolbar-track inline-flex items-center gap-0.5 rounded-xl bg-slate-100 p-0.5 ring-1 ring-inset ring-slate-200/70">
+                {(
+                  [
+                    { id: 'select', label: 'Select', icon: MousePointer2 },
+                    { id: 'pen', label: 'Pen', icon: PenTool },
+                    { id: 'highlighter', label: 'Highlight', icon: Highlighter },
+                    { id: 'text', label: 'Text', icon: Type },
+                    { id: 'eraser', label: 'Erase', icon: Eraser },
+                  ] as const
+                ).map((tool) => {
+                  const Icon = tool.icon;
+                  const active = activeTool === tool.id;
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      aria-label={tool.label}
+                      aria-pressed={active}
+                      title={tool.label}
+                      onClick={() => {
+                        if (editingText) commitActiveTextEditor();
+                        setActiveTool(tool.id);
+                        if (tool.id !== 'select') setSelectedRef(null);
+                      }}
+                      className={`inline-flex h-[32px] min-w-[32px] sm:h-7 sm:min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 sm:px-2 text-xs font-semibold transition-all whitespace-nowrap touch-manipulation ${
+                        active
+                          ? 'bg-white text-slate-950 shadow-[0_1px_2px_rgba(15,23,42,0.12)]'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                      <span className="hidden 2xl:inline">{tool.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Mobile Compact Color & Zoom Drawer Trigger */}
+              <button
+                type="button"
+                onClick={() => setShowMobileOptions((prev) => !prev)}
+                aria-expanded={showMobileOptions}
+                aria-label="Ink color and zoom options"
+                title="Color & zoom"
+                className="sm:hidden inline-flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-slate-200 bg-white touch-manipulation"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-4 w-4 rounded-full ring-2 ring-slate-900/20 dark:ring-white/30"
+                  style={{ backgroundColor: activeColor }}
+                />
+              </button>
+
+              {/* Minimal Color Dots (Tablet & Desktop) */}
+              <div
+                role="group"
+                aria-label="Ink and text color"
+                className="hidden sm:inline-flex items-center gap-1.5 px-1"
+              >
+                {DOC_INK_SWATCHES.map((swatch) => {
+                  const active = activeColor === swatch.hex;
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      aria-label={swatch.label}
+                      aria-pressed={active}
+                      title={swatch.label}
+                      onClick={() => {
+                        setActiveColor(swatch.hex);
+                        if (editingText) {
+                          setEditingText({ ...editingText, color: swatch.hex });
+                        }
+                      }}
+                      className={`h-5 w-5 rounded-full transition-transform touch-manipulation ${
+                        active
+                          ? 'ring-2 ring-slate-900 dark:ring-white ring-offset-1 scale-105'
+                          : 'ring-1 ring-slate-300/80 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: swatch.hex }}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Palm Rejection / Stylus-Only Toggle */}
+              <button
+                type="button"
+                data-testid="pen-only-toggle"
+                onClick={handleTogglePenOnly}
+                aria-pressed={penOnly}
+                title={
+                  penOnly
+                    ? 'Pen-only mode ON (palm scrolls, stylus draws)'
+                    : 'Turn on Pen-only mode for stylus palm rejection'
+                }
+                className={`inline-flex h-[38px] sm:h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 touch-manipulation ${
+                  penOnly
+                    ? 'paper-btn-ink'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <PenTool className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">Pen Only</span>
+              </button>
 
             {/* Context Control: Font size for Text, Stroke thickness for Pen/Highlighter */}
             {activeTool === 'text' ? (
@@ -1302,8 +1420,8 @@ export const ReadWriteDocView = forwardRef<
               </div>
             ) : null}
 
-            {/* Zoom Controls */}
-            <div className="hidden md:inline-flex h-8 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-0.5">
+            {/* Zoom Controls (Tablet & Desktop) */}
+            <div className="hidden sm:inline-flex h-8 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-0.5">
               <button
                 type="button"
                 aria-label="Zoom out"
@@ -1425,6 +1543,66 @@ export const ReadWriteDocView = forwardRef<
             </button>
           </div>
         </div>
+        </div>
+
+        {/* Mobile Expandable Ink Color + Zoom Strip */}
+        {showMobileOptions && (
+          <div className="paper-card sm:hidden flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2.5">
+            <div className="flex items-center gap-2.5" role="group" aria-label="Mobile ink color picker">
+              {DOC_INK_SWATCHES.map((swatch) => {
+                const active = activeColor === swatch.hex;
+                return (
+                  <button
+                    key={swatch.hex}
+                    type="button"
+                    aria-label={swatch.label}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setActiveColor(swatch.hex);
+                      if (editingText) {
+                        setEditingText({ ...editingText, color: swatch.hex });
+                      }
+                    }}
+                    className={`h-7 w-7 rounded-full transition-transform touch-manipulation ${
+                      active
+                        ? 'ring-2 ring-slate-900 dark:ring-white ring-offset-2 ring-offset-[#fffdf8] dark:ring-offset-[#0c0c0c] scale-105'
+                        : 'ring-1 ring-slate-300/90'
+                    }`}
+                    style={{ backgroundColor: swatch.hex }}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="inline-flex h-9 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-0.5">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                disabled={zoomPct <= 60}
+                onClick={() => setZoomPct((z) => Math.max(60, z - 15))}
+                className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-700 disabled:opacity-35 touch-manipulation"
+              >
+                <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomPct(100)}
+                className="min-w-[44px] h-8 rounded px-1 font-mono text-xs font-semibold tabular-nums text-slate-800 touch-manipulation"
+              >
+                {zoomPct}%
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                disabled={zoomPct >= 160}
+                onClick={() => setZoomPct((z) => Math.min(160, z + 15))}
+                className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-700 disabled:opacity-35 touch-manipulation"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {errorMsg && (
@@ -1450,12 +1628,12 @@ export const ReadWriteDocView = forwardRef<
         </div>
       )}
 
-      {/* Continuous Full-PDF Scroll Canvas (Google Docs aesthetic) */}
+      {/* Continuous Full-PDF Scroll Canvas (comfortable edge-to-edge on phone & tablet) */}
       <div
         data-testid="readwrite-continuous-canvas"
-        className="studio-mat rounded-2xl border border-slate-200/90 px-3 py-6 sm:px-6 sm:py-8 overflow-x-auto"
+        className="studio-mat paper-card rounded-2xl px-2 py-4 sm:px-6 sm:py-8 overflow-x-auto touch-pan-x touch-pan-y"
       >
-        <div className="flex flex-col items-center gap-7 sm:gap-9">
+        <div className="flex flex-col items-center gap-6 sm:gap-9">
           {pages.map((page) => (
             <ReadWritePageSheet
               key={page.pageNumber}
@@ -1469,6 +1647,7 @@ export const ReadWriteDocView = forwardRef<
               fontSize={fontSize}
               fontFamily={fontFamily}
               zoomPct={zoomPct}
+              penOnly={penOnly}
               editingText={editingText}
               selectedId={
                 selectedRef?.pageNumber === page.pageNumber

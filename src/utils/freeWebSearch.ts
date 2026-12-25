@@ -1,13 +1,13 @@
 import type { MarkingSchemeSource, PastPaper } from '../types.ts';
 import { sanitizeHttpUrl, sanitizeSecretValue } from './openrouter.ts';
 
-export const TAVILY_API_URL = 'https://api.tavily.com/search';
+export const DEEPSEEK_SEARCH_API_URL = 'https://api.deepseek.com/v1/tools/search';
 
 export interface FreeWebSearchHit {
   title: string;
   uri: string;
   snippet: string;
-  provider: 'tavily' | 'bing' | 'wikipedia';
+  provider: 'deepseek' | 'bing' | 'wikipedia';
 }
 
 export interface FreeWebSearchResult {
@@ -230,21 +230,21 @@ export function parseWikipediaSearchResults(
   }
 }
 
-export function resolveTavilyApiKey(explicitKey?: string): string {
+export function resolveDeepSeekApiKey(explicitKey?: string): string {
   const fromArg = sanitizeSecretValue(explicitKey);
-  if (fromArg && fromArg !== 'MY_TAVILY_API_KEY') return fromArg;
+  if (fromArg && fromArg !== 'MY_DEEPSEEK_API_KEY') return fromArg;
   if (typeof process !== 'undefined' && process.env) {
-    const fromEnv = sanitizeSecretValue(process.env.TAVILY_API_KEY);
-    if (fromEnv && fromEnv !== 'MY_TAVILY_API_KEY') return fromEnv;
+    const fromEnv = sanitizeSecretValue(process.env.DEEPSEEK_API_KEY);
+    if (fromEnv && fromEnv !== 'MY_DEEPSEEK_API_KEY') return fromEnv;
   }
   return '';
 }
 
-export function isTavilyConfigured(explicitKey?: string): boolean {
-  return resolveTavilyApiKey(explicitKey).length > 0;
+export function isDeepSeekSearchConfigured(explicitKey?: string): boolean {
+  return resolveDeepSeekApiKey(explicitKey).length > 0;
 }
 
-export function parseTavilySearchResults(
+export function parseDeepSeekSearchResults(
   jsonText: string,
   keywords: string[]
 ): FreeWebSearchHit[] {
@@ -252,14 +252,16 @@ export function parseTavilySearchResults(
   try {
     const parsed = JSON.parse(jsonText) as {
       results?: Array<{
+        rerank_score?: unknown;
         title?: unknown;
         url?: unknown;
+        snippet?: unknown;
+        summary?: unknown;
         content?: unknown;
-        score?: unknown;
       }>;
     };
     const items = Array.isArray(parsed?.results) ? parsed.results : [];
-    const hits: FreeWebSearchHit[] = [];
+    const scoredHits: Array<{ hit: FreeWebSearchHit; score: number }> = [];
     const seenUris = new Set<string>();
 
     for (const item of items) {
@@ -269,72 +271,83 @@ export function parseTavilySearchResults(
       const title = decodeHtmlEntities(String(item?.title ?? '')).slice(0, 140);
       if (!title) continue;
 
-      const snippet = decodeHtmlEntities(String(item?.content ?? '')).slice(
-        0,
-        320
-      );
+      const rawText =
+        (typeof item?.summary === 'string' && item.summary.trim()) ||
+        (typeof item?.snippet === 'string' && item.snippet.trim()) ||
+        (typeof item?.content === 'string' && item.content.trim()) ||
+        '';
+      const snippet = decodeHtmlEntities(rawText).slice(0, 360);
+
       const hit: FreeWebSearchHit = {
         title,
         uri,
         snippet,
-        provider: 'tavily',
+        provider: 'deepseek',
       };
-      if (keywords.length === 0 || scoreSearchHitRelevance(hit, keywords) >= 2) {
+      const relevance = scoreSearchHitRelevance(hit, keywords);
+      const rerankBonus =
+        typeof item?.rerank_score === 'number' && Number.isFinite(item.rerank_score)
+          ? Math.max(0, Math.min(3, item.rerank_score))
+          : 0;
+
+      if (keywords.length === 0 || relevance >= 2) {
         seenUris.add(uri);
-        hits.push(hit);
+        scoredHits.push({ hit, score: relevance + rerankBonus });
       }
     }
 
-    return hits.sort(
-      (a, b) =>
-        scoreSearchHitRelevance(b, keywords) - scoreSearchHitRelevance(a, keywords)
-    );
+    return scoredHits.sort((a, b) => b.score - a.score).map((entry) => entry.hit);
   } catch {
     return [];
   }
 }
 
-export async function searchTavilyWeb(params: {
+export async function searchDeepSeekWeb(params: {
   query: string;
+  oriQuestion?: string;
   keywords?: string[];
   maxResults?: number;
   apiKey?: string;
   timeoutMs?: number;
 }): Promise<FreeWebSearchHit[]> {
-  const apiKey = resolveTavilyApiKey(params.apiKey);
+  const apiKey = resolveDeepSeekApiKey(params.apiKey);
   if (!apiKey) return [];
 
-  const query = params.query.trim().slice(0, 300);
+  const query = params.query.trim().slice(0, 1000);
   if (!query) return [];
 
-  const maxResults = Math.min(10, Math.max(1, params.maxResults ?? 5));
+  const maxResults = Math.min(50, Math.max(1, Math.floor(params.maxResults ?? 5)));
   const keywords =
     params.keywords && params.keywords.length > 0
       ? params.keywords
       : extractQueryKeywords(query);
 
+  const payload: Record<string, unknown> = {
+    query,
+    count: maxResults,
+    need_content: false,
+  };
+  const oriQuestion = params.oriQuestion?.trim().slice(0, 1000);
+  if (oriQuestion) {
+    payload.ori_question = oriQuestion;
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 6000);
   try {
-    const res = await fetch(TAVILY_API_URL, {
+    const res = await fetch(DEEPSEEK_SEARCH_API_URL, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({
-        query,
-        search_depth: 'basic',
-        max_results: maxResults,
-        include_answer: false,
-        include_images: false,
-      }),
+      body: JSON.stringify(payload),
       signal: controller.signal,
     });
     if (!res.ok) return [];
     const text = await res.text();
-    return parseTavilySearchResults(text, keywords).slice(0, maxResults);
+    return parseDeepSeekSearchResults(text, keywords).slice(0, maxResults);
   } catch {
     return [];
   } finally {
@@ -380,7 +393,7 @@ export async function searchFreeWeb(params: {
   wikiQuery?: string;
   keywords?: string[];
   maxResults?: number;
-  tavilyApiKey?: string;
+  deepseekApiKey?: string;
 }): Promise<FreeWebSearchResult> {
   const keywords =
     params.keywords && params.keywords.length > 0
@@ -402,16 +415,16 @@ export async function searchFreeWeb(params: {
         : '',
   });
 
-  // Prefer Tavily Search API when TAVILY_API_KEY is configured
-  if (isTavilyConfigured(params.tavilyApiKey)) {
-    const tavilyHits = await searchTavilyWeb({
+  // Prefer DeepSeek Web Search API when DEEPSEEK_API_KEY is configured.
+  if (isDeepSeekSearchConfigured(params.deepseekApiKey)) {
+    const deepSeekHits = await searchDeepSeekWeb({
       query: params.query,
       keywords,
       maxResults,
-      apiKey: params.tavilyApiKey,
+      apiKey: params.deepseekApiKey,
     });
-    if (tavilyHits.length > 0) {
-      return formatResult(tavilyHits);
+    if (deepSeekHits.length > 0) {
+      return formatResult(deepSeekHits);
     }
   }
 

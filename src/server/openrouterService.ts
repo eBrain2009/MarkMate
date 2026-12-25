@@ -8,7 +8,7 @@ import type {
 } from '../types.ts';
 import {
   buildExamSearchQueries,
-  isTavilyConfigured,
+  isDeepSeekSearchConfigured,
   searchFreeWeb,
 } from '../utils/freeWebSearch.ts';
 import {
@@ -54,7 +54,7 @@ export interface BatchPageAnnotationResult {
 export interface OpenRouterRuntimeEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
-  TAVILY_API_KEY?: string;
+  DEEPSEEK_API_KEY?: string;
   APP_URL?: string;
 }
 
@@ -380,26 +380,26 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
 }): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
   const validImages = params.preferTextOnly ? [] : params.imageDataUrls ?? [];
 
-  // When Tavily API key is configured, fetch clean web search snippets directly
-  // before calling OpenRouter (faster, more accurate exam-board hits, no web-plugin fee).
-  if (isTavilyConfigured(params.env?.TAVILY_API_KEY)) {
+  // When DEEPSEEK_API_KEY is configured, fetch structured web search snippets
+  // directly via DeepSeek Web Search before calling OpenRouter.
+  if (isDeepSeekSearchConfigured(params.env?.DEEPSEEK_API_KEY)) {
     try {
-      const tavilyRes = await searchFreeWeb({
+      const searchRes = await searchFreeWeb({
         ...params.freeWebSearchQuery,
-        tavilyApiKey: params.env?.TAVILY_API_KEY,
+        deepseekApiKey: params.env?.DEEPSEEK_API_KEY,
       });
-      if (tavilyRes.contextText) {
-        const tavilyPrompt = params.buildPrompt(tavilyRes.contextText);
-        const tavilyContent =
+      if (searchRes.contextText) {
+        const groundedPrompt = params.buildPrompt(searchRes.contextText);
+        const groundedContent =
           validImages.length > 0
             ? buildMultimodalUserContent({
-                text: tavilyPrompt,
+                text: groundedPrompt,
                 imageDataUrls: validImages,
               })
-            : tavilyPrompt;
+            : groundedPrompt;
         const res = await callOpenRouterWithOptionalImages({
-          content: tavilyContent,
-          textOnlyFallbackPrompt: tavilyPrompt,
+          content: groundedContent,
+          textOnlyFallbackPrompt: groundedPrompt,
           useWebPlugin: false,
           reasoningEffort: params.reasoningEffort,
           aiModelPreference: params.aiModelPreference,
@@ -408,14 +408,14 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
         });
         return {
           text: res.text,
-          sources: res.sources.length > 0 ? res.sources : tavilyRes.sources,
+          sources: res.sources.length > 0 ? res.sources : searchRes.sources,
         };
       }
     } catch (err) {
       if (err instanceof OpenRouterApiError && err.status === 401) {
         throw err;
       }
-      // Fall through cleanly if Tavily search fails
+      // Fall through cleanly if DeepSeek Web Search fails
     }
   }
 
@@ -450,7 +450,7 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
     try {
       const webRes = await searchFreeWeb({
         ...params.freeWebSearchQuery,
-        tavilyApiKey: params.env?.TAVILY_API_KEY,
+        deepseekApiKey: params.env?.DEEPSEEK_API_KEY,
       });
       freeSources = webRes.sources;
       webContext = webRes.contextText;
@@ -568,7 +568,8 @@ export const SINGLE_PAGE_ANNOTATION_SCHEMA: Record<string, unknown> = {
         properties: {
           kind: {
             type: 'string',
-            description: 'One of: tick, cross, circle, underline, note, stamp, graph',
+            description:
+              'One of: tick, cross, circle, strike, highlight, underline, note, stamp, graph',
           },
           markCode: {
             type: 'string',
@@ -577,6 +578,11 @@ export const SINGLE_PAGE_ANNOTATION_SCHEMA: Record<string, unknown> = {
           label: {
             type: 'string',
             description: 'Concise examiner remark for this step or graph',
+          },
+          correction: {
+            type: 'string',
+            description:
+              'Optional short replacement word, sign, number, or equation scribbled directly above a strike mark (e.g. "+3", "m/s²", "x = 4")',
           },
           x: { type: 'number', description: 'Horizontal coordinate 0..1000' },
           y: { type: 'number', description: 'Vertical coordinate 0..1000' },
@@ -622,7 +628,10 @@ export const SINGLE_PAGE_ANNOTATION_SCHEMA: Record<string, unknown> = {
                       },
                     },
                     style: { type: 'string', description: 'solid | dashed | dotted' },
-                    color: { type: 'string', description: 'red | emerald | amber | slate' },
+                    color: {
+                      type: 'string',
+                      description: 'red | blue | green | emerald | amber | slate',
+                    },
                   },
                 },
               },
@@ -781,7 +790,9 @@ export async function runExaminerCheckWithWebSearch(params: {
     `Return valid JSON matching the schema with authentic, human-like examiner annotations on a 0..1000 coordinate grid (x left 0 to right 1000, y top 0 to bottom 1000):`,
     `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural (e.g. "Good method — M1", "Sign slip: −(−3) = +3", "Missing unit (m/s²)", "Give final answer to 3 s.f.").`,
     `- Place 'tick' annotations with markCode (like 'M1', 'A1', 'B1') near the right end of correct steps.`,
-    `- Place 'circle' annotations (width 120-260, height 32-60) directly around an arithmetic, sign, word, or method error.`,
+    `- Place 'strike' annotations (width 80-220, height 28-44, tone 'deducted') directly across a wrong number, sign, unit, word, or short term, and set 'correction' to the exact concise fix scribbled above it (e.g. "+3", "4.2 m/s²", "endothermic") so it reads like a real examiner slashing and correcting right on the script.`,
+    `- Place 'highlight' annotations (width 110-320, height 28-46) directly behind key formulas, definitions, or final answers (tone 'guidance' for warm yellow marker, 'awarded' for soft green, 'deducted' for soft red).`,
+    `- Place 'circle' annotations (width 120-260, height 32-60) directly around a larger error expression, wrong clause, or method error.`,
     `- Place 'underline' annotations directly under key phrases, formulas, or final answers.`,
     `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') beside incorrect conclusions.`,
     `- ALWAYS include handwritten-style margin 'note' annotations explaining why marks were earned or lost and giving one quick hint for improvement where appropriate.`,
@@ -929,7 +940,9 @@ export async function annotatePaperPageBatch(params: {
       : `- When helpful, set 'anchorText' to the exact short word or phrase on the page where the mark attaches.`,
     `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural (e.g. "Good setup — M1", "Sign slip here", "Missing unit", "Round to 3 s.f.").`,
     `- Place 'tick' annotations with markCode ('M1', 'A1', 'B1', etc.) near the right end of correct steps.`,
-    `- Place 'circle' annotations (width 120-260, height 32-60) directly around an error.`,
+    `- Place 'strike' annotations (width 80-220, height 28-44, tone 'deducted') directly across a wrong number, sign, unit, word, or short term, and set 'correction' to the exact concise fix scribbled above it (e.g. "+3", "4.2 m/s²", "endothermic").`,
+    `- Place 'highlight' annotations (width 110-320, height 28-46) behind key formulas, definitions, or final answers (tone 'guidance' for yellow marker, 'awarded' for green, 'deducted' for red).`,
+    `- Place 'circle' annotations (width 120-260, height 32-60) directly around a larger error.`,
     `- Place 'underline' annotations directly under key phrases, equations, or final answers.`,
     `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') beside wrong conclusions.`,
     `- ALWAYS add concise margin 'note' annotations explaining why marks were earned or lost and a practical tip when marks are dropped.`,

@@ -1,21 +1,25 @@
-import { ArrowRight, FileDown } from 'lucide-react';
+import { AiCheckBurstMark, ArrowRight, FileDown } from './HandIcons';
 import { NON_AFFILIATION_DISCLAIMER } from '../utils/compliance';
 import type { LegalPageId } from '../utils/routing';
 import type { ThemeMode } from '../utils/theme';
 import {
+  FREE_PLAN_MONTHLY_LIMIT,
   PRO_PLAN_MONTHLY_LIMIT,
   PRO_PLAN_PRICE_USD,
 } from '../utils/quota';
 import {
   InkArrow,
   InkCircle,
-  InkCross,
   InkHighlight,
-  InkStrike,
   InkTick,
   InkUnderline,
   MessyNote,
 } from './HandMarks';
+import {
+  LiveHeroHeadline,
+  LiveHeroScript,
+  LiveHeroSubtitle,
+} from './LiveHeroScript';
 import { MarkMateLogo } from './MarkMateLogo';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -173,61 +177,20 @@ export function LandingPage({
                 <p className="font-mono text-xs font-medium text-slate-500">
                   Cambridge CAIE · Edexcel · OCR · IB · WJEC
                 </p>
-                <span className="inline-flex items-center gap-1">
-                  <InkTick size={16} />
+                <span className="inline-flex items-center gap-1.5">
+                  <AiCheckBurstMark
+                    className="check-burst-spin h-4 w-4 text-[#dc2626] dark:text-[#ff5a5f]"
+                    aria-hidden="true"
+                  />
                   <MessyNote tone="green" rotate={-3} className="text-2xl">
                     all 5 checked!
                   </MessyNote>
                 </span>
               </div>
 
-              <h1
-                className="mt-6 font-display font-bold tracking-[-0.03em] text-slate-900 leading-[1.18]"
-                style={{
-                  fontSize: 'clamp(2.45rem, 4.9vw, 4.05rem)',
-                }}
-              >
-                <span className="block">Every past paper,</span>
-                <span className="mt-[0.58em] block">
-                  <InkStrike
-                    correction="marked!"
-                    correctionTone="green"
-                    correctionOffsetClass="-top-[0.68em]"
-                    correctionSizeClass="text-[0.82em]"
-                    className="mr-2"
-                  >
-                    guessed
-                  </InkStrike>{' '}
-                  like a
-                </span>
-                <span className="mt-[0.18em] inline-flex items-center gap-2 whitespace-nowrap">
-                  <InkHighlight tone="amber">
-                    <InkUnderline tone="red" double>
-                      <span className="font-hand text-[1.16em] font-bold tracking-normal">
-                        real examiner
-                      </span>
-                    </InkUnderline>
-                  </InkHighlight>
-                  <InkTick size={34} className="-ml-1 -translate-y-1" />
-                </span>
-              </h1>
+              <LiveHeroHeadline />
 
-              <p className="mt-6 max-w-2xl text-base sm:text-lg leading-relaxed text-slate-600">
-                Upload a PDF or open one from the shared library. MarkMate snaps{' '}
-                <InkUnderline tone="green">ticks</InkUnderline>,{' '}
-                <InkCircle tone="red" className="px-1 py-0">
-                  error circles
-                </InkCircle>
-                ,{' '}
-                <span className="font-script text-[1.15em] text-slate-900">
-                  messy margin notes
-                </span>
-                , and crossed-out slips straight onto your working — then exports a clean{' '}
-                <InkHighlight tone="amber" className="text-slate-900 font-medium">
-                  annotated PDF
-                </InkHighlight>
-                .
-              </p>
+              <LiveHeroSubtitle />
 
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
                 <button
@@ -264,9 +227,9 @@ export function LandingPage({
                 </div>
                 <div>
                   <p className="font-hand text-3xl sm:text-4xl font-bold text-slate-900 tabular-nums leading-none">
-                    <InkUnderline tone="green">Free</InkUnderline>
+                    <InkUnderline tone="green">{FREE_PLAN_MONTHLY_LIMIT}</InkUnderline>
                   </p>
-                  <p className="mt-1 text-xs text-slate-500">Preview mode</p>
+                  <p className="mt-1 text-xs text-slate-500">Free credits/mo</p>
                 </div>
                 <div>
                   <p className="font-hand text-3xl sm:text-4xl font-bold text-slate-900 tabular-nums leading-none">
@@ -277,104 +240,9 @@ export function LandingPage({
               </div>
             </div>
 
-            {/* Live Ruled Exam Sheet Showing Messy Examiner Ink */}
+            {/* Live Ruled Exam Sheet Showing Animated Examiner Ink */}
             <div className="lg:col-span-5">
-              <div
-                aria-label="Example marked exam script showing handwritten ticks, crosses, underlines, highlights, and corrections"
-                className="exam-lined-sheet relative mx-auto max-w-[460px] rounded-xl border border-slate-300/80 pl-11 pr-5 pt-5 pb-6 sm:pl-12 sm:pr-6 lg:rotate-[1.1deg]"
-              >
-                {/* Red score circle stamp */}
-                <div className="absolute -top-4 -right-2 sm:-right-4 z-20 rotate-[7deg]">
-                  <InkCircle tone="red" className="bg-white/95 dark:bg-black/95 px-3 py-1 rounded-full">
-                    <span className="font-messy text-4xl font-bold text-[#dc2626] leading-none tabular-nums">
-                      4/6
-                    </span>
-                  </InkCircle>
-                </div>
-
-                <div className="flex items-baseline justify-between border-b border-slate-200 pb-2">
-                  <p className="font-mono text-[11px] font-medium text-slate-500">
-                    Q2(b) · Physics WPH11/01
-                  </p>
-                  <MessyNote tone="red" rotate={-2} className="text-xl pr-12">
-                    check working!
-                  </MessyNote>
-                </div>
-
-                <div className="mt-4 space-y-5 font-script text-[19px] sm:text-[21px] leading-[1.35] text-slate-900">
-                  {/* Line 1: Correct method step with tick */}
-                  <div className="flex items-start justify-between gap-3">
-                    <p>
-                      <span className="text-slate-500 mr-1.5 font-mono text-xs">i.</span>
-                      <InkUnderline tone="green">v = u + a·t</InkUnderline>
-                    </p>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <InkTick size={22} />
-                      <MessyNote tone="green" rotate={-6} className="text-2xl">
-                        M1
-                      </MessyNote>
-                    </div>
-                  </div>
-
-                  {/* Line 2: Crossed-out slip with red cross + messy note */}
-                  <div className="relative pt-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <p>
-                        <span className="text-slate-500 mr-1.5 font-mono text-xs">ii.</span>
-                        <InkStrike
-                          correction="ut + ½at²!!"
-                          correctionTone="red"
-                          correctionOffsetClass="-top-[0.95em]"
-                          correctionSizeClass="text-[1.06em]"
-                        >
-                          s = ½ a t²
-                        </InkStrike>
-                      </p>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <InkCross size={20} />
-                        <MessyNote tone="red" rotate={4} className="text-2xl">
-                          -2m
-                        </MessyNote>
-                      </div>
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 pl-4">
-                      <InkArrow tone="red" className="h-5 w-9 -scale-x-100 rotate-12" />
-                      <MessyNote tone="red" rotate={-2} className="text-[22px]">
-                        no!! u ≠ 0 here — read Q2(a) again
-                      </MessyNote>
-                    </div>
-                  </div>
-
-                  {/* Line 3: Highlighted wrong unit circled */}
-                  <div className="flex items-start justify-between gap-3">
-                    <p>
-                      <span className="text-slate-500 mr-1.5 font-mono text-xs">iii.</span>
-                      <InkHighlight tone="amber">
-                        a = 9.81{' '}
-                        <InkCircle tone="red" className="px-1 py-0">
-                          m/s
-                        </InkCircle>
-                      </InkHighlight>
-                    </p>
-                    <MessyNote tone="red" rotate={5} className="text-2xl shrink-0">
-                      m s⁻²!
-                    </MessyNote>
-                  </div>
-
-                  {/* Line 4: Corrected final answer */}
-                  <div className="flex items-center justify-between gap-3 border-t border-dashed border-slate-300 pt-3">
-                    <p className="font-hand text-2xl font-bold text-[#059669]">
-                      → s = 18.4 m (3 s.f.)
-                    </p>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <InkTick size={24} />
-                      <MessyNote tone="green" rotate={-5} className="text-2xl">
-                        A1 + units
-                      </MessyNote>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <LiveHeroScript />
             </div>
           </div>
         </section>
@@ -513,11 +381,29 @@ export function LandingPage({
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <InkCircle tone="red" className="px-2 py-0.5">
-                        <span className="font-hand text-2xl font-bold text-[#dc2626] tabular-nums leading-none">
+                      <span className="relative inline-block px-2 py-0.5">
+                        <span className="relative z-10 font-hand text-2xl font-bold text-[#dc2626] dark:text-[#ff5a5f] tabular-nums leading-none">
                           {step.num}
                         </span>
-                      </InkCircle>
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 140 60"
+                          preserveAspectRatio="none"
+                          className="pointer-events-none absolute -inset-x-[0.28em] -inset-y-[0.14em] z-0 h-[calc(100%+0.28em)] w-[calc(100%+0.56em)] text-[#dc2626] dark:text-[#ff5a5f]"
+                          fill="none"
+                        >
+                          <path
+                            pathLength={1}
+                            d="M22 10C58 2 119 4 132 22C142 36 122 54 78 55C32 56 4 46 6 27C8 14 26 7 49 9"
+                            stroke="currentColor"
+                            strokeWidth="2.9"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="pipe-circle-ring"
+                            style={{ animationDelay: `${idx * 1.15}s` }}
+                          />
+                        </svg>
+                      </span>
                       <MessyNote tone={step.tone} rotate={step.rotate} className="text-2xl">
                         {step.margin}
                       </MessyNote>
@@ -600,19 +486,19 @@ export function LandingPage({
             </div>
 
             <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2">
-              {/* Starter Free */}
+              {/* Free Tier */}
               <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-50/70 p-7 sm:p-8">
                 <div>
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="font-display text-lg font-bold text-slate-900">
-                      Starter Free
+                      Free Tier
                     </h3>
                     <MessyNote tone="green" rotate={-3} className="text-2xl">
-                      zero credits needed!
+                      {FREE_PLAN_MONTHLY_LIMIT} pages free!
                     </MessyNote>
                   </div>
                   <p className="mt-1 text-sm text-slate-600">
-                    Explore the library and run free Preview checks on any paper.
+                    Start marking past papers every month with zero card required.
                   </p>
                   <div className="mt-6 flex items-baseline gap-1.5">
                     <span className="font-hand text-5xl font-bold text-slate-900 tabular-nums leading-none">
@@ -621,21 +507,21 @@ export function LandingPage({
                     <span className="text-sm text-slate-500">/ month</span>
                   </div>
                   <p className="mt-2 font-mono text-xs text-slate-500 tabular-nums">
-                    Preview mode free for all users
+                    {FREE_PLAN_MONTHLY_LIMIT} credits / month · 1 credit = 1 page
                   </p>
 
                   <ul className="mt-6 space-y-2.5 border-t border-slate-200 pt-6 text-sm text-slate-700">
+                    <li className="flex items-start gap-2.5">
+                      <InkTick size={17} className="mt-0.5" />
+                      <span>{FREE_PLAN_MONTHLY_LIMIT} AI check credits each month (expire after 1 month)</span>
+                    </li>
                     <li className="flex items-start gap-2.5">
                       <InkTick size={17} className="mt-0.5" />
                       <span>Browse and share papers across all 5 exam boards</span>
                     </li>
                     <li className="flex items-start gap-2.5">
                       <InkTick size={17} className="mt-0.5" />
-                      <span>Write and solve directly on PDFs in Paper Studio</span>
-                    </li>
-                    <li className="flex items-start gap-2.5">
-                      <InkTick size={17} className="mt-0.5" />
-                      <span>OCR-grounded annotations, plotted graphs, and PDF export</span>
+                      <span>Write on PDFs, scan phone photos, and export annotated PDFs</span>
                     </li>
                   </ul>
                 </div>
@@ -663,12 +549,12 @@ export function LandingPage({
                     </h3>
                     <InkCircle tone="red" className="px-2 py-0">
                       <span className="font-mono text-xs font-semibold text-[#dc2626] tabular-nums">
-                        $0.02 / page
+                        $0.02 / credit
                       </span>
                     </InkCircle>
                   </div>
                   <p className="mt-1 text-sm text-slate-600">
-                    Unlock Stable mode across full multi-page past papers.
+                    High-volume monthly credits for full mock exam seasons.
                   </p>
                   <div className="mt-6 flex items-baseline gap-1.5">
                     <span className="font-hand text-5xl font-bold text-slate-900 tabular-nums leading-none">
@@ -678,19 +564,19 @@ export function LandingPage({
                   </div>
                   <p className="mt-2 font-mono text-xs text-slate-600 tabular-nums">
                     <InkHighlight tone="amber">
-                      {PRO_PLAN_MONTHLY_LIMIT.toLocaleString()} Stable pages
+                      {PRO_PLAN_MONTHLY_LIMIT.toLocaleString()} credits
                     </InkHighlight>{' '}
-                    every month
+                    / month · 1 credit = 1 page
                   </p>
 
                   <ul className="mt-6 space-y-2.5 border-t border-slate-200 pt-6 text-sm text-slate-700">
                     <li className="flex items-start gap-2.5">
                       <InkTick size={17} className="mt-0.5" />
-                      <span>Everything in Starter Free</span>
+                      <span>Everything in Free Tier</span>
                     </li>
                     <li className="flex items-start gap-2.5">
                       <InkTick size={17} className="mt-0.5" />
-                      <span>Stable mode credits at $0.02 per checked page</span>
+                      <span>{PRO_PLAN_MONTHLY_LIMIT.toLocaleString()} monthly credits (expire exactly 1 month after subscription)</span>
                     </li>
                     <li className="flex items-start gap-2.5">
                       <InkTick size={17} className="mt-0.5" />

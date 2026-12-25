@@ -1,4 +1,4 @@
-import { Moon, Sun } from 'lucide-react';
+import { Moon, Sun } from './HandIcons';
 import type { ThemeMode } from '../utils/theme';
 
 interface ThemeToggleProps {
@@ -62,7 +62,7 @@ export function ThemeToggle({
       aria-label={label}
       aria-pressed={isDark}
       title={label}
-      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-800 ${className}`.trim()}
+      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-slate-900/80 bg-[#fffdf8] text-slate-800 shadow-[2px_2px_0_rgba(15,23,42,0.14)] transition-all hover:-rotate-2 hover:border-[#dc2626] hover:text-[#dc2626] focus-visible:outline-2 focus-visible:outline-blue-800 dark:border-white/25 dark:bg-[#111111] dark:text-slate-100 dark:shadow-[2px_2px_0_rgba(255,255,255,0.08)] dark:hover:border-[#ff5a5f] dark:hover:text-[#ff5a5f] ${className}`.trim()}
     >
       {isDark ? (
         <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />

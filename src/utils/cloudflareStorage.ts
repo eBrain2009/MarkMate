@@ -21,6 +21,7 @@ export interface R2BucketLike {
     value: ArrayBuffer | Uint8Array | string,
     options?: { httpMetadata?: { contentType?: string } }
   ): Promise<unknown>;
+  delete?(key: string): Promise<unknown>;
 }
 
 export interface CloudflareStorageEnv {
@@ -42,6 +43,8 @@ export interface StoragePaperRow {
   total_marks: number;
   page_count: number;
   check_count: number;
+  like_count?: number;
+  comment_count?: number;
   cover_r2_key: string | null;
   mark_scheme_summary: string | null;
   mark_scheme_sources_json: string | null;
@@ -131,6 +134,8 @@ export function mapPaperRowToClient(row: StoragePaperRow) {
     totalMarks: row.total_marks,
     pageCount: row.page_count,
     checkCount: row.check_count,
+    likeCount: Number(row.like_count) || 0,
+    commentCount: Number(row.comment_count) || 0,
     coverUrl: row.cover_r2_key
       ? `/api/storage/pages/${encodeURIComponent(row.id)}/1?variant=original`
       : null,

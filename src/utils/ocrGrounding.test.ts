@@ -154,3 +154,41 @@ test('groundAnnotationsWithOcr snaps circles, underlines, ticks, and notes accur
     total: 4,
   });
 });
+
+test('groundAnnotationsWithOcr snaps strike and highlight marks around matched words', () => {
+  const raw: ExaminerAnnotation[] = [
+    {
+      id: 's1',
+      kind: 'strike',
+      markCode: 'A0',
+      label: 'Wrong unit',
+      correction: 'm/s²',
+      x: 300,
+      y: 350,
+      tone: 'deducted',
+      anchorText: 'm/s',
+    },
+    {
+      id: 'h1',
+      kind: 'highlight',
+      label: 'Key equation',
+      x: 200,
+      y: 230,
+      tone: 'guidance',
+      anchorText: 'F = ma',
+    },
+  ];
+
+  const grounded = groundAnnotationsWithOcr(raw, SAMPLE_LAYOUT);
+
+  assert.equal(grounded[0].ocrGrounded, true);
+  assert.equal(grounded[0].x, 246);
+  assert.equal(grounded[0].y, 372);
+  assert.equal(grounded[0].width, 60);
+  assert.equal(grounded[0].correction, 'm/s²');
+
+  assert.equal(grounded[1].ocrGrounded, true);
+  assert.equal(grounded[1].x, 158);
+  assert.equal(grounded[1].y, 222);
+  assert.equal(grounded[1].width, 92);
+});

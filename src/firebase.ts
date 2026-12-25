@@ -63,6 +63,18 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (import.meta.env.VITE_BACKEND_MODE === 'cloudflare') {
+    return;
+  }
+  try {
+    const statusRes = await fetch('/api/storage/status', { method: 'GET' });
+    if (statusRes.ok) {
+      const status = (await statusRes.json()) as { d1Configured?: boolean };
+      if (status.d1Configured) return;
+    }
+  } catch {
+    // ignore probe failure and fall through to Firestore connectivity check
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {

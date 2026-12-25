@@ -3,12 +3,12 @@ import test from 'node:test';
 import {
   buildExamSearchQueries,
   decodeBingRedirectUrl,
-  isTavilyConfigured,
+  DEEPSEEK_SEARCH_API_URL,
+  isDeepSeekSearchConfigured,
   parseBingHtmlSearchResults,
-  parseTavilySearchResults,
+  parseDeepSeekSearchResults,
   parseWikipediaSearchResults,
   searchFreeWeb,
-  TAVILY_API_URL,
 } from './freeWebSearch.ts';
 
 test('decodeBingRedirectUrl extracts and sanitizes base64 destination URLs', () => {
@@ -100,46 +100,52 @@ test('searchFreeWeb combines Bing and Wikipedia results without API keys and ign
   }
 });
 
-test('isTavilyConfigured ignores empty and placeholder keys', () => {
-  assert.equal(isTavilyConfigured(''), false);
-  assert.equal(isTavilyConfigured('   '), false);
-  assert.equal(isTavilyConfigured('MY_TAVILY_API_KEY'), false);
-  assert.equal(isTavilyConfigured('"tvly-test-key"'), true);
+test('isDeepSeekSearchConfigured ignores empty and placeholder keys', () => {
+  assert.equal(isDeepSeekSearchConfigured(''), false);
+  assert.equal(isDeepSeekSearchConfigured('   '), false);
+  assert.equal(isDeepSeekSearchConfigured('MY_DEEPSEEK_API_KEY'), false);
+  assert.equal(isDeepSeekSearchConfigured('"sk-test-key"'), true);
 });
 
-test('parseTavilySearchResults rejects unsafe/blocked URLs and ranks official boards first', () => {
+test('parseDeepSeekSearchResults rejects unsafe/blocked URLs, prefers summary over snippet, and ranks official boards first', () => {
   const payload = JSON.stringify({
     results: [
       {
         title: 'Blocked spam',
         url: 'https://www.onlyfans.com/spam',
-        content: 'Cambridge 9709 mark scheme',
+        snippet: 'Cambridge 9709 mark scheme',
+        rerank_score: 2.9,
       },
       {
         title: 'Bad scheme',
         url: 'javascript:alert(1)',
-        content: 'Cambridge 9709 mark scheme',
+        snippet: 'Cambridge 9709 mark scheme',
+        rerank_score: 2.9,
       },
       {
         title: 'Random forum notes',
         url: 'https://example.com/notes',
-        content: 'Notes for Cambridge 9709 Mathematics.',
+        snippet: 'Notes for Cambridge 9709 Mathematics.',
+        rerank_score: 1.2,
       },
       {
         title: 'Cambridge 9709 Mark Scheme 2024',
         url: 'https://www.cambridgeinternational.org/9709-ms-2024.pdf',
-        content: 'Official Cambridge CAIE 9709 Mathematics May/June 2024 mark scheme.',
+        snippet: 'Short snippet.',
+        summary: 'Official Cambridge CAIE 9709 Mathematics May/June 2024 mark scheme.',
+        rerank_score: 2.6,
       },
     ],
   });
 
-  const hits = parseTavilySearchResults(payload, ['Cambridge', '9709', 'Mathematics']);
+  const hits = parseDeepSeekSearchResults(payload, ['Cambridge', '9709', 'Mathematics']);
   assert.equal(hits.length, 2);
-  assert.equal(hits[0].provider, 'tavily');
+  assert.equal(hits[0].provider, 'deepseek');
   assert.equal(hits[0].uri, 'https://www.cambridgeinternational.org/9709-ms-2024.pdf');
+  assert.match(hits[0].snippet, /Official Cambridge CAIE 9709/);
 });
 
-test('searchFreeWeb prioritizes Tavily when key is configured and sends Bearer header with basic depth', async () => {
+test('searchFreeWeb prioritizes DeepSeek Web Search when key is configured and sends expected JSON payload', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
   let capturedAuth = '';
@@ -155,7 +161,8 @@ test('searchFreeWeb prioritizes Tavily when key is configured and sends Bearer h
           {
             title: 'Edexcel 9MA0 01 Mark Scheme',
             url: 'https://qualifications.pearson.com/9ma0-01-ms.pdf',
-            content: 'Official Edexcel Mathematics 9MA0 mark scheme.',
+            summary: 'Official Edexcel Mathematics 9MA0 mark scheme.',
+            rerank_score: 2.75,
           },
         ],
       }),
@@ -167,25 +174,27 @@ test('searchFreeWeb prioritizes Tavily when key is configured and sends Bearer h
     const res = await searchFreeWeb({
       query: 'Edexcel 9MA0 Mathematics mark scheme 2024',
       keywords: ['Edexcel', '9MA0', 'Mathematics'],
-      tavilyApiKey: 'tvly-test-key-123',
+      deepseekApiKey: 'sk-ds-test-key-123',
+      maxResults: 4,
     });
-    assert.equal(capturedUrl, TAVILY_API_URL);
-    assert.equal(capturedAuth, 'Bearer tvly-test-key-123');
-    assert.equal(capturedBody.search_depth, 'basic');
-    assert.equal(capturedBody.include_answer, false);
+    assert.equal(capturedUrl, DEEPSEEK_SEARCH_API_URL);
+    assert.equal(capturedAuth, 'Bearer sk-ds-test-key-123');
+    assert.equal(capturedBody.query, 'Edexcel 9MA0 Mathematics mark scheme 2024');
+    assert.equal(capturedBody.count, 4);
+    assert.equal(capturedBody.need_content, false);
     assert.equal(res.hits.length, 1);
-    assert.equal(res.hits[0].provider, 'tavily');
+    assert.equal(res.hits[0].provider, 'deepseek');
     assert.match(res.sources[0].uri, /qualifications\.pearson\.com/);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test('searchFreeWeb falls back to Bing/Wikipedia when Tavily returns non-OK', async () => {
+test('searchFreeWeb falls back to Bing/Wikipedia when DeepSeek Web Search returns non-OK', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url === TAVILY_API_URL) {
+    if (url === DEEPSEEK_SEARCH_API_URL) {
       return new Response('rate limited', { status: 429 });
     }
     if (url.includes('bing.com/search')) {
@@ -201,7 +210,7 @@ test('searchFreeWeb falls back to Bing/Wikipedia when Tavily returns non-OK', as
     const res = await searchFreeWeb({
       query: 'OCR Mathematics mark scheme',
       keywords: ['OCR', 'Mathematics'],
-      tavilyApiKey: 'tvly-test-key-123',
+      deepseekApiKey: 'sk-ds-test-key-123',
     });
     assert.equal(res.hits.length, 1);
     assert.equal(res.hits[0].provider, 'bing');

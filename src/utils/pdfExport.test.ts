@@ -241,3 +241,90 @@ test('buildAnnotatedPdfBytes respects scoped current-page export and solved work
   // Solved worksheet mode exports only the rendered pages (no examiner report)
   assert.equal(loadedSolved.getPageCount(), 2);
 });
+
+test('buildAnnotatedPdfBytes exports discussion comments, candidate name, and reports progress', async () => {
+  const paper = makeSamplePaper();
+  const sampleComments = [
+    {
+      id: 'c1',
+      paperId: paper.id,
+      paperOwnerId: 'owner-1',
+      isCommunityShared: true,
+      authorId: 'u1',
+      authorName: 'Amina Tutor',
+      authorHandle: '@amina',
+      text: 'Strong setup on Q1(a); watch the negative sign in part (b).',
+      createdAt: '2026-06-12T10:00:00Z',
+    },
+  ];
+  const progressEvents: string[] = [];
+
+  assert.equal(
+    estimateExportPdfPageCount(paper, {
+      scope: 'all',
+      includeCoverSummary: true,
+      includeCorrectionsLog: true,
+      includeMarkScheme: true,
+      includeComments: true,
+      commentsCount: sampleComments.length,
+    }),
+    6
+  );
+
+  const bytes = await buildAnnotatedPdfBytes({
+    paper,
+    comments: sampleComments,
+    onProgress: (p) => progressEvents.push(p.stage),
+    options: {
+      scope: 'all',
+      includeCoverSummary: true,
+      includeCorrectionsLog: true,
+      includeMarkScheme: true,
+      includeComments: true,
+      studentName: 'Omar Al-Harbi',
+    },
+  });
+
+  const loaded = await PDFDocument.load(bytes);
+  // 2 annotated pages + 1 cover + 1 corrections + 1 scheme + 1 discussion comments
+  assert.equal(loaded.getPageCount(), 6);
+  assert.ok(progressEvents.length >= 3);
+
+  const withoutComments = await buildAnnotatedPdfBytes({
+    paper,
+    comments: sampleComments,
+    options: {
+      scope: 'all',
+      includeComments: false,
+    },
+  });
+  const loadedNoComments = await PDFDocument.load(withoutComments);
+  assert.equal(loadedNoComments.getPageCount(), 5);
+});
+
+test('buildAnnotatedPdfBytes falls back cleanly when annotated image URL fails rasterization', async () => {
+  const paper = makeSamplePaper();
+  paper.pages[0] = {
+    ...paper.pages[0],
+    annotatedImageUrl: 'https://broken.example.com/missing.png',
+  };
+
+  let fallbackCalled = false;
+  const bytes = await buildAnnotatedPdfBytes({
+    paper,
+    rasterizeFallback: async (url) => {
+      if (url.includes('broken.example.com')) {
+        throw new Error('CORS error');
+      }
+      return SAMPLE_PNG_1X1;
+    },
+    renderAnnotatedFallback: async () => {
+      fallbackCalled = true;
+      return SAMPLE_PNG_1X1;
+    },
+  });
+
+  assert.equal(fallbackCalled, true);
+  const loaded = await PDFDocument.load(bytes);
+  assert.equal(loaded.getPageCount(), 5);
+});

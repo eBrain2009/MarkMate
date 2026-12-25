@@ -90,7 +90,7 @@ service cloud.firestore {
         && data.priceUsdMonthly >= 0
         && data.priceUsdMonthly <= 20
         && data.checksLimit is int
-        && (data.checksLimit == 0 || data.checksLimit == 3 || data.checksLimit == 50 || data.checksLimit == 1000)
+        && (data.checksLimit == 0 || data.checksLimit == 3 || data.checksLimit == 50 || data.checksLimit == 150 || data.checksLimit == 1000)
         && data.checksUsed is int
         && data.checksUsed >= 0
         && (data.checksLimit == 0 ? data.checksUsed == 0 : data.checksUsed <= data.checksLimit)
@@ -481,6 +481,75 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Validation Blueprint: StudyFolder (strictly owner-only)
+    function isValidStudyFolder(data, userId, folderId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'name',
+          'color',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'name',
+          'color',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == folderId
+        && isValidId(data.id)
+        && data.userId is string
+        && data.userId == userId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 48
+        && data.color in ['slate', 'red', 'blue', 'emerald', 'amber']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PaperBookmark (strictly owner-only)
+    function isValidPaperBookmark(data, userId, paperId) {
+      return data.keys().hasAll([
+          'paperId',
+          'userId',
+          'paperTitle',
+          'board',
+          'paperCode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'paperId',
+          'userId',
+          'folderId',
+          'paperTitle',
+          'board',
+          'paperCode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.paperId is string
+        && data.paperId == paperId
+        && isValidId(data.paperId)
+        && data.userId is string
+        && data.userId == userId
+        && (!('folderId' in data) || (data.folderId is string && isValidId(data.folderId)))
+        && data.paperTitle is string
+        && data.paperTitle.size() >= 1
+        && data.paperTitle.size() <= 140
+        && isValidBoard(data.board)
+        && data.paperCode is string
+        && data.paperCode.size() >= 1
+        && data.paperCode.size() <= 24
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Collection: publicProfiles (Non-PII creator channels, single-doc get only)
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId);
@@ -520,7 +589,7 @@ service cloud.firestore {
         && isValidUserProfile(incoming(), userId)
         && incoming().planId == 'starter_free'
         && incoming().priceUsdMonthly == 0
-        && (incoming().checksLimit == 0 || incoming().checksLimit == 3)
+        && (incoming().checksLimit == 150 || incoming().checksLimit == 0 || incoming().checksLimit == 3)
         && incoming().checksUsed == 0
         && incoming().status == 'active'
         && incoming().createdAt == request.time
@@ -533,43 +602,77 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Consume per-page Stable credits (+1..60 pages within allowance)
+          // Action 1: Consume per-page credits (1 credit = 1 page, +1..60 pages within allowance)
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['checksUsed', 'status', 'updatedAt'])
             && incoming().checksUsed > existing().checksUsed
             && incoming().checksUsed <= existing().checksUsed + 60
             && incoming().checksUsed <= existing().checksLimit
           )
-          // Action 2: Activate $20/mo Pro plan (1,000 pages at $0.02/page) after Dodo Checkout session
+          // Action 2: Activate $20/mo Pro plan (1,000 credits, fresh 1-month window) after Dodo Checkout session
           || (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'planId',
               'planName',
               'priceUsdMonthly',
               'checksLimit',
+              'checksUsed',
+              'billingCycleStart',
+              'billingCycleEnd',
               'status',
               'dodoSessionId',
               'updatedAt'
             ])
             && incoming().planId == 'pro_20'
             && incoming().priceUsdMonthly == 20
-            && (incoming().checksLimit == 1000 || incoming().checksLimit == 50)
+            && incoming().checksLimit == 1000
+            && incoming().checksUsed == 0
+            && incoming().status == 'active'
+            && incoming().billingCycleEnd > incoming().billingCycleStart
             && 'dodoSessionId' in incoming()
             && incoming().dodoSessionId.size() >= 6
           )
-          // Action 3: Switch to Starter Free
+          // Action 3: Switch to Free Tier (150 credits/mo, fresh 1-month window)
           || (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'planId',
               'planName',
               'priceUsdMonthly',
               'checksLimit',
+              'checksUsed',
+              'billingCycleStart',
+              'billingCycleEnd',
               'status',
               'updatedAt'
             ])
             && incoming().planId == 'starter_free'
             && incoming().priceUsdMonthly == 0
-            && (incoming().checksLimit == 0 || incoming().checksLimit == 3)
+            && incoming().checksLimit == 150
+            && incoming().checksUsed == 0
+            && incoming().status == 'active'
+            && incoming().billingCycleEnd > incoming().billingCycleStart
+          )
+          // Action 4: Reset expired monthly credit cycle (1-month expiry, same plan)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'planName',
+              'checksLimit',
+              'checksUsed',
+              'billingCycleStart',
+              'billingCycleEnd',
+              'status',
+              'updatedAt'
+            ])
+            && incoming().planId == existing().planId
+            && incoming().priceUsdMonthly == existing().priceUsdMonthly
+            && (
+              incoming().checksLimit == existing().checksLimit
+              || (existing().planId == 'starter_free' && incoming().checksLimit == 150)
+            )
+            && incoming().checksUsed == 0
+            && incoming().status == 'active'
+            && incoming().billingCycleStart >= existing().billingCycleEnd
+            && incoming().billingCycleEnd > incoming().billingCycleStart
           )
         );
 
@@ -606,6 +709,75 @@ service cloud.firestore {
         allow delete: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(sessionId);
+      }
+
+      // Subcollection: private study folders (strictly owner-only)
+      match /folders/{folderId} {
+        allow get: if isValidId(userId) && isValidId(folderId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(folderId)
+          && isValidStudyFolder(incoming(), userId, folderId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(folderId)
+          && isValidStudyFolder(incoming(), userId, folderId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(folderId);
+      }
+
+      // Subcollection: private paper bookmarks (strictly owner-only)
+      match /bookmarks/{paperId} {
+        allow get: if isValidId(userId) && isValidId(paperId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(paperId)
+          && isValidPaperBookmark(incoming(), userId, paperId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/papers/$(paperId))
+          && (
+            get(/databases/$(database)/documents/papers/$(paperId)).data.isCommunityShared == true
+            || get(/databases/$(database)/documents/papers/$(paperId)).data.ownerId == request.auth.uid
+          )
+          && (
+            !('folderId' in incoming())
+            || exists(/databases/$(database)/documents/users/$(userId)/folders/$(incoming().folderId))
+          );
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(paperId)
+          && isValidPaperBookmark(incoming(), userId, paperId)
+          && incoming().paperId == existing().paperId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'paperTitle', 'updatedAt'])
+          && (
+            !('folderId' in incoming())
+            || exists(/databases/$(database)/documents/users/$(userId)/folders/$(incoming().folderId))
+          );
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(paperId);
       }
     }
 

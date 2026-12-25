@@ -10,23 +10,34 @@ import {
   Search,
   TrendingDown,
   TrendingUp,
-} from 'lucide-react';
+} from './HandIcons';
 import { useMemo, useState } from 'react';
 import type { ExamBoard, PastPaper, SubscriptionState } from '../types';
 import {
+  buildMistakeLog,
   buildUnifiedCheckHistory,
   computeDeductionHotspots,
   computeOverviewMetrics,
   computeSubjectBoardBreakdown,
   exportHistoryCsv,
+  exportMistakeLogCsv,
   filterHistoryRecords,
   generateSmartStudyRecommendations,
+  summarizeWeakTopics,
   type CheckHistoryRecord,
   type HistoryScope,
   type HistoryTimeframe,
+  type MistakeTopic,
 } from '../utils/analytics';
 import { ExportPdfModal } from './ExportPdfModal';
-import { InkHighlight, InkTick, InkUnderline, MessyNote } from './HandMarks';
+import {
+  InkCircle,
+  InkHighlight,
+  InkStrike,
+  InkTick,
+  InkUnderline,
+  MessyNote,
+} from './HandMarks';
 
 interface HistoryAnalyticsViewProps {
   user: User | null;
@@ -281,6 +292,7 @@ export function HistoryAnalyticsView({
   const [timeframe, setTimeframe] = useState<HistoryTimeframe>('all');
   const [boardFilter, setBoardFilter] = useState<ExamBoard | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [mistakeTopicFilter, setMistakeTopicFilter] = useState<MistakeTopic | 'All'>('All');
   const [exportTarget, setExportTarget] = useState<{
     paper: PastPaper;
     pageNumber: number;
@@ -350,6 +362,31 @@ export function HistoryAnalyticsView({
     [metrics, breakdown, hotspots, filteredRecords]
   );
 
+  const allMistakeEntries = useMemo(
+    () =>
+      buildMistakeLog({
+        papers,
+        currentUserId: user?.uid ?? null,
+        scope,
+        board: boardFilter,
+        query: searchQuery,
+      }),
+    [papers, user?.uid, scope, boardFilter, searchQuery]
+  );
+
+  const weakTopicGroups = useMemo(
+    () => summarizeWeakTopics(allMistakeEntries),
+    [allMistakeEntries]
+  );
+
+  const visibleMistakeEntries = useMemo(
+    () =>
+      mistakeTopicFilter === 'All'
+        ? allMistakeEntries
+        : allMistakeEntries.filter((entry) => entry.topic === mistakeTopicFilter),
+    [allMistakeEntries, mistakeTopicFilter]
+  );
+
   function handleExportCsv() {
     if (filteredRecords.length === 0) return;
     const csv = exportHistoryCsv(filteredRecords);
@@ -358,6 +395,20 @@ export function HistoryAnalyticsView({
     const link = document.createElement('a');
     link.href = url;
     link.download = 'markmate-exam-history.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleExportMistakesCsv() {
+    if (visibleMistakeEntries.length === 0) return;
+    const csv = exportMistakeLogCsv(visibleMistakeEntries);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'markmate-mistake-log.csv';
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -403,7 +454,7 @@ export function HistoryAnalyticsView({
           type="button"
           onClick={handleExportCsv}
           disabled={filteredRecords.length === 0}
-          className="inline-flex items-center gap-2 self-start sm:self-auto rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+          className="paper-control inline-flex items-center gap-2 self-start sm:self-auto rounded-lg px-3.5 py-2 font-hand text-[16px] font-bold leading-none tracking-wide text-slate-900 hover:border-[#dc2626] dark:hover:border-[#ff5a5f] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
         >
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Export CSV</span>
@@ -412,19 +463,19 @@ export function HistoryAnalyticsView({
 
       {/* Guest / Sign-in Banner */}
       {!user && (
-        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="paper-card flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-sm font-semibold text-slate-900">
               Sign in to save personal check history across sessions
             </p>
             <p className="mt-0.5 text-xs text-slate-600">
-              Guest preview displays community-checked papers when available. Sign in to record your own check ledger.
+              Guest mode displays community-checked papers when available. Sign in to record your own check ledger.
             </p>
           </div>
           <button
             type="button"
             onClick={onRequireAuth}
-            className="self-start sm:self-auto rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+            className="paper-btn-ink self-start sm:self-auto rounded-lg px-3.5 py-2 font-hand text-[16px] font-bold leading-none whitespace-nowrap shrink-0"
           >
             Sign in
           </button>
@@ -432,7 +483,7 @@ export function HistoryAnalyticsView({
       )}
 
       {/* Filter Bar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 lg:flex-row lg:flex-wrap lg:items-center lg:justify-start lg:gap-3">
+      <div className="paper-card flex flex-col gap-3 rounded-2xl p-3.5 sm:p-4 lg:flex-row lg:flex-wrap lg:items-center lg:justify-start lg:gap-3">
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
           <div
             role="tablist"
@@ -542,7 +593,7 @@ export function HistoryAnalyticsView({
 
       {/* 4-Column KPI Strip (2x2 on Phone) */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="paper-card rounded-2xl p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">
             Average Accuracy
           </div>
@@ -558,7 +609,7 @@ export function HistoryAnalyticsView({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="paper-card rounded-2xl p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">
             Checks Recorded
           </div>
@@ -572,7 +623,7 @@ export function HistoryAnalyticsView({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="paper-card rounded-2xl p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">
             Score Trajectory
           </div>
@@ -610,12 +661,20 @@ export function HistoryAnalyticsView({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="paper-card rounded-2xl border-l-[4px] border-l-[#059669]/80 dark:border-l-[#4ade80]/80 p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">
             Best Performance
           </div>
           <div className="mt-2 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900">
-            {metrics.bestScorePct !== null ? `${metrics.bestScorePct}%` : '—'}
+            {metrics.bestScorePct !== null ? (
+              <InkCircle tone="green" className="px-2.5 py-0.5">
+                <span className="font-messy text-3xl font-bold leading-none text-[#059669] dark:text-[#4ade80]">
+                  {metrics.bestScorePct}%
+                </span>
+              </InkCircle>
+            ) : (
+              '—'
+            )}
           </div>
           <div className="mt-1 truncate text-[11px] sm:text-xs text-slate-500">
             {metrics.bestPaperCode || 'Run a check to set baseline'}
@@ -627,11 +686,11 @@ export function HistoryAnalyticsView({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
         {/* Left 7 Cols: Trajectory + Mastery Breakdown */}
         <div className="flex flex-col gap-6 lg:col-span-7">
-          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <section className="paper-card rounded-2xl p-6">
             <div className="mb-4 flex items-baseline justify-between gap-4">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Accuracy Trajectory
+                  Accuracy <InkUnderline tone="red">Trajectory</InkUnderline>
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
                   Percentage scored across your chronological examiner checks.
@@ -648,7 +707,7 @@ export function HistoryAnalyticsView({
             />
           </section>
 
-          <section className="flex-1 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <section className="paper-card flex-1 rounded-2xl p-6">
             <div className="mb-4 flex items-baseline justify-between gap-4">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -724,7 +783,7 @@ export function HistoryAnalyticsView({
 
         {/* Right 5 Cols: Smart Revision Coach + Deduction Hotspots */}
         <div className="flex flex-col gap-6 lg:col-span-5">
-          <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <section className="paper-card rounded-2xl p-6">
             <div className="mb-4 flex items-center gap-2">
               <Compass className="h-4 w-4 text-blue-800" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-slate-900">
@@ -778,7 +837,7 @@ export function HistoryAnalyticsView({
             </ul>
           </section>
 
-          <section className="flex-1 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <section className="paper-card flex-1 rounded-2xl p-6">
             <div className="mb-4 flex items-baseline justify-between gap-4">
               <div className="flex items-center gap-2">
                 <Lightbulb className="h-4 w-4 text-amber-700" aria-hidden="true" />
@@ -825,8 +884,158 @@ export function HistoryAnalyticsView({
         </div>
       </div>
 
+      {/* Weak-Topic Mistake Log (Built Automatically From Dropped Marks) */}
+      <section
+        aria-labelledby="mistake-log-heading"
+        className="paper-card exam-lined-sheet relative rounded-2xl border-l-[4px] border-l-[#dc2626] dark:border-l-[#ff5a5f] pl-11 pr-5 py-5 sm:pl-14 sm:pr-6 sm:py-6 space-y-5"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <h2
+                id="mistake-log-heading"
+                className="font-display text-lg font-bold tracking-tight text-slate-900"
+              >
+                Weak-Topic <InkUnderline tone="red">Mistake Log</InkUnderline>
+              </h2>
+              <MessyNote tone="red" rotate={-3} className="text-xl">
+                review before exams!
+              </MessyNote>
+            </div>
+            <p className="mt-1 text-xs text-slate-600">
+              Automatically collects every slashed error, green correction, and dropped mark across your checked scripts.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportMistakesCsv}
+            disabled={visibleMistakeEntries.length === 0}
+            className="paper-control inline-flex items-center gap-1.5 self-start rounded-lg px-3 py-1.5 font-hand text-[15px] font-bold leading-none text-slate-900 hover:border-[#dc2626] dark:hover:border-[#ff5a5f] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Export Mistakes</span>
+          </button>
+        </div>
+
+        {weakTopicGroups.length > 0 && (
+          <div
+            role="tablist"
+            aria-label="Filter mistakes by weak topic"
+            className="flex flex-wrap items-center gap-2"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mistakeTopicFilter === 'All'}
+              onClick={() => setMistakeTopicFilter('All')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                mistakeTopicFilter === 'All'
+                  ? 'paper-btn-ink'
+                  : 'paper-control text-slate-700 hover:text-slate-900'
+              }`}
+            >
+              All Mistakes ({allMistakeEntries.length})
+            </button>
+            {weakTopicGroups.map((grp) => {
+              const active = mistakeTopicFilter === grp.topic;
+              return (
+                <button
+                  key={grp.topic}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setMistakeTopicFilter(grp.topic)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                    active
+                      ? 'paper-btn-ink'
+                      : 'paper-control text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  {grp.topic}{' '}
+                  <span className="ml-1 font-mono text-[11px] opacity-75">
+                    -{grp.lostMarks} ({grp.percentageOfTotal}%)
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {visibleMistakeEntries.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300/90 bg-white/70 px-5 py-8 text-center dark:border-white/20 dark:bg-[#111111]/90">
+            <p className="font-hand text-xl font-bold text-slate-800 dark:text-slate-100">
+              No dropped marks logged here yet!
+            </p>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+              Check a past paper page in Paper Studio and every red slash, correction, and missed criterion will appear here automatically.
+            </p>
+          </div>
+        ) : (
+          <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {visibleMistakeEntries.slice(0, 10).map((entry) => (
+              <li
+                key={entry.id}
+                className="flex flex-col justify-between gap-2.5 rounded-xl border border-slate-900/15 bg-white/90 p-3.5 shadow-[1.5px_1.5px_0_rgba(15,23,42,0.06)] dark:border-white/15 dark:bg-[#111111]"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-red-700">
+                      {entry.topic}
+                      {entry.markCode ? ` · ${entry.markCode}` : entry.question ? ` · ${entry.question}` : ''}
+                    </span>
+                    <span className="font-mono text-[11px] font-bold tabular-nums text-red-700 shrink-0">
+                      -{entry.lostMarks} {entry.lostMarks === 1 ? 'mark' : 'marks'}
+                    </span>
+                  </div>
+
+                  {entry.wrongSnippet && (
+                    <div className="pt-1.5 pb-0.5">
+                      <InkStrike
+                        correction={entry.correction}
+                        correctionTone="green"
+                        className="font-hand text-[19px] font-bold leading-tight text-slate-900"
+                      >
+                        {entry.wrongSnippet}
+                      </InkStrike>
+                    </div>
+                  )}
+
+                  {!entry.wrongSnippet && entry.correction && (
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                      <span aria-hidden="true">→</span>
+                      <span className="font-hand text-[18px] leading-none">
+                        {entry.correction}
+                      </span>
+                    </div>
+                  )}
+
+                  <p className="text-xs leading-relaxed text-slate-700">
+                    {entry.note}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-dashed border-slate-200 pt-2 text-[11px] text-slate-500">
+                  <span className="truncate font-mono tabular-nums">
+                    {entry.paperCode || entry.paperTitle} · P{entry.pageNumber}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenPaper(entry.paperId)}
+                    className="inline-flex items-center gap-1 font-semibold text-blue-800 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    <span>Review</span>
+                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       {/* High-Density Check History Ledger Table */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+      <section className="paper-card rounded-2xl overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">

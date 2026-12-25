@@ -7,12 +7,12 @@ export type ExamBoard =
 
 export type AiModelPreference = 'auto-free' | 'deepseek-free';
 
-export type ExaminerCheckMode = 'preview' | 'full';
-
 export type AnnotationKind =
   | 'tick'
   | 'cross'
   | 'circle'
+  | 'strike'
+  | 'highlight'
   | 'underline'
   | 'note'
   | 'stamp'
@@ -32,7 +32,7 @@ export interface ExaminerGraphSeries {
   /** Explicit coordinate pairs when an analytical expression is not used */
   points?: ExaminerGraphPoint[];
   style?: 'solid' | 'dashed' | 'dotted';
-  color?: 'blue' | 'red' | 'green' | 'slate';
+  color?: 'blue' | 'red' | 'green' | 'emerald' | 'amber' | 'slate';
 }
 
 export interface ExaminerGraphKeyPoint {
@@ -101,6 +101,8 @@ export interface ExaminerAnnotation {
   tone: AnnotationTone;
   /** Short exact text/number snippet on the page this mark anchors to */
   anchorText?: string;
+  /** Optional concise replacement word/equation scribbled directly above a strike mark */
+  correction?: string;
   /** True when deterministically snapped to a real OCR word or line bounding box */
   ocrGrounded?: boolean;
   /** Optional structured graph spec rendered cleanly on the paper when kind === 'graph' */
@@ -211,5 +213,27 @@ export interface SubscriptionState {
   status: 'active' | 'limit_reached';
   dodoSessionId?: string;
   ledger: CheckLedgerEntry[];
+}
+
+export type FolderColor = 'slate' | 'red' | 'blue' | 'emerald' | 'amber';
+
+export interface StudyFolder {
+  id: string;
+  userId: string;
+  name: string;
+  color: FolderColor;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaperBookmark {
+  paperId: string;
+  userId: string;
+  folderId?: string;
+  paperTitle: string;
+  board: ExamBoard;
+  paperCode: string;
+  createdAt: string;
+  updatedAt: string;
 }
 

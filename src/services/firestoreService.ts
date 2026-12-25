@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -21,22 +22,80 @@ import type {
   CheckLedgerEntry,
   ExamBoard,
   ExaminerAnnotation,
+  FolderColor,
   MarkingCriterion,
   MarkingSchemeSource,
+  PaperBookmark,
   PaperComment,
   PaperEngagement,
   PaperPage,
   PastPaper,
   ProfileAccentTheme,
   PublicProfile,
+  StudyFolder,
   SubscriptionState,
 } from '../types';
+import {
+  makeSafeFolderId,
+  sanitizeFolderName,
+  validateFolderColor,
+} from '../utils/bookmarks';
 import { normalizeHandle } from '../utils/profiles';
 import {
-  FREE_PREVIEW_LIMIT,
+  FREE_PLAN_MONTHLY_LIMIT,
+  FREE_PLAN_PRICE_USD,
   PRO_PLAN_MONTHLY_LIMIT,
   PRO_PLAN_PRICE_USD,
+  computeOneMonthBillingCycle,
+  isBillingCycleExpired,
+  normalizeSubscriptionState,
 } from '../utils/quota';
+import {
+  cfAddPaperComment,
+  cfCreatePaper,
+  cfCreateStudyFolder,
+  cfDeletePaperComment,
+  cfDeleteStudyFolder,
+  cfEnsureUserProfile,
+  cfRemovePaperBookmark,
+  cfSaveChecks,
+  cfSavePaperBookmark,
+  cfSubscribePaperComments,
+  cfSubscribePaperLikes,
+  cfSubscribePapers,
+  cfSubscribePublicProfile,
+  cfSubscribeUserBookmarks,
+  cfSubscribeUserFolders,
+  cfSubscribeUserSubscription,
+  cfSwitchToStarter,
+  cfTogglePaperLike,
+  cfTogglePaperShare,
+  cfUpdatePublicProfile,
+  detectCloudflareBackend,
+  isCloudflareBackendKnownActive,
+} from './cloudflareDataService';
+
+function subscribeAuto(
+  startCloudflare: () => Unsubscribe,
+  startFirestore: () => Unsubscribe
+): Unsubscribe {
+  if (
+    import.meta.env.VITE_BACKEND_MODE === 'cloudflare' ||
+    isCloudflareBackendKnownActive()
+  ) {
+    return startCloudflare();
+  }
+  let cancelled = false;
+  let innerUnsub: Unsubscribe | null = null;
+  void detectCloudflareBackend().then((useCf) => {
+    if (cancelled) return;
+    innerUnsub = useCf ? startCloudflare() : startFirestore();
+  });
+  return () => {
+    cancelled = true;
+    innerUnsub?.();
+  };
+}
 
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
@@ -62,20 +121,52 @@ function isFirestoreQuotaError(error: unknown): boolean {
   );
 }
 
-function getBillingWindow(): { start: string; end: string } {
+function getBillingWindow(startDate: Date = new Date()): {
+  start: string;
+  end: string;
+} {
+  return computeOneMonthBillingCycle(startDate);
+}
+
+export async function resetExpiredBillingCycleInFirestore(
+  uid: string,
+  planId: 'pro_20' | 'starter_free',
+  previousCycleEnd?: string
+): Promise<void> {
+  if (await detectCloudflareBackend()) {
+    return;
+  }
+  const path = `users/${uid}`;
   const now = new Date();
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const end = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)
-  );
-  return {
-    start: start.toISOString(),
-    end: end.toISOString(),
-  };
+  const prevEndMs = previousCycleEnd ? Date.parse(previousCycleEnd) : NaN;
+  const startDate =
+    Number.isFinite(prevEndMs) && now.getTime() < prevEndMs
+      ? new Date(prevEndMs)
+      : now;
+  const cycle = getBillingWindow(startDate);
+  const isPro = planId === 'pro_20';
+
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      planName: isPro ? 'MarkMate Pro' : 'Free Tier',
+      checksLimit: isPro ? PRO_PLAN_MONTHLY_LIMIT : FREE_PLAN_MONTHLY_LIMIT,
+      checksUsed: 0,
+      billingCycleStart: cycle.start,
+      billingCycleEnd: cycle.end,
+      status: 'active',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function ensureUserProfile(user: User): Promise<void> {
   if (!user.emailVerified) return;
+  if (await detectCloudflareBackend()) {
+    await cfEnsureUserProfile(user);
+    return;
+  }
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
   const publicRef = doc(db, 'publicProfiles', user.uid);
@@ -101,9 +192,9 @@ export async function ensureUserProfile(user: User): Promise<void> {
         email,
         displayName,
         planId: 'starter_free',
-        planName: 'Starter Free',
-        priceUsdMonthly: 0,
-        checksLimit: FREE_PREVIEW_LIMIT,
+        planName: 'Free Tier',
+        priceUsdMonthly: FREE_PLAN_PRICE_USD,
+        checksLimit: FREE_PLAN_MONTHLY_LIMIT,
         checksUsed: 0,
         billingCycleStart: cycle.start,
         billingCycleEnd: cycle.end,
@@ -111,6 +202,21 @@ export async function ensureUserProfile(user: User): Promise<void> {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } else {
+      const existingData = snap.data();
+      const existingPlanId =
+        existingData.planId === 'pro_20' ? 'pro_20' : 'starter_free';
+      const existingCycleEnd =
+        typeof existingData.billingCycleEnd === 'string'
+          ? existingData.billingCycleEnd
+          : '';
+      if (isBillingCycleExpired(existingCycleEnd)) {
+        await resetExpiredBillingCycleInFirestore(
+          user.uid,
+          existingPlanId,
+          existingCycleEnd
+        );
+      }
     }
 
     if (!publicSnap.exists()) {
@@ -136,6 +242,16 @@ export function subscribeUserSubscription(
   uid: string,
   onChange: (sub: SubscriptionState) => void
 ): Unsubscribe {
+  return subscribeAuto(
+    () => cfSubscribeUserSubscription(uid, onChange),
+    () => subscribeUserSubscriptionFirestore(uid, onChange)
+  );
+}
+
+function subscribeUserSubscriptionFirestore(
+  uid: string,
+  onChange: (sub: SubscriptionState) => void
+): Unsubscribe {
   const userRef = doc(db, 'users', uid);
   const ledgerQuery = query(
     collection(db, 'users', uid, 'ledger'),
@@ -147,10 +263,12 @@ export function subscribeUserSubscription(
 
   const emit = () => {
     if (!latestProfile) return;
-    onChange({
-      ...latestProfile,
-      ledger: latestLedger,
-    });
+    onChange(
+      normalizeSubscriptionState({
+        ...latestProfile,
+        ledger: latestLedger,
+      })
+    );
   };
 
   const unsubUser = onSnapshot(
@@ -158,14 +276,18 @@ export function subscribeUserSubscription(
     (snap) => {
       if (!snap.exists()) return;
       const d = snap.data();
+      const planId = d.planId === 'pro_20' ? 'pro_20' : 'starter_free';
       latestProfile = {
-        planId: d.planId === 'pro_20' ? 'pro_20' : 'starter_free',
-        planName: String(d.planName ?? 'Starter Free'),
-        priceUsdMonthly: Number(d.priceUsdMonthly) || 0,
+        planId,
+        planName: planId === 'pro_20' ? 'MarkMate Pro' : 'Free Tier',
+        priceUsdMonthly:
+          planId === 'pro_20' ? PRO_PLAN_PRICE_USD : FREE_PLAN_PRICE_USD,
         checksLimit:
           typeof d.checksLimit === 'number' && Number.isFinite(d.checksLimit)
             ? d.checksLimit
-            : FREE_PREVIEW_LIMIT,
+            : planId === 'pro_20'
+              ? PRO_PLAN_MONTHLY_LIMIT
+              : FREE_PLAN_MONTHLY_LIMIT,
         checksUsed: Number(d.checksUsed) || 0,
         billingCycleStart: String(d.billingCycleStart ?? ''),
         billingCycleEnd: String(d.billingCycleEnd ?? ''),
@@ -333,6 +455,16 @@ export function subscribeFirestorePapers(
   uid: string | null,
   onChange: (papers: PastPaper[]) => void
 ): Unsubscribe {
+  return subscribeAuto(
+    () => cfSubscribePapers(uid, onChange),
+    () => subscribeFirestorePapersInternal(uid, onChange)
+  );
+}
+
+function subscribeFirestorePapersInternal(
+  uid: string | null,
+  onChange: (papers: PastPaper[]) => void
+): Unsubscribe {
   const sharedQuery = query(
     collection(db, 'papers'),
     where('isCommunityShared', '==', true),
@@ -469,6 +601,9 @@ export async function createFirestorePaper(
     pages: Array<{ originalImageUrl: string }>;
   }
 ): Promise<PastPaper> {
+  if (await detectCloudflareBackend()) {
+    return cfCreatePaper(uid, input);
+  }
   const paperId = sanitizeId(
     `paper-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
   );
@@ -546,6 +681,10 @@ export async function toggleFirestorePaperShare(
   paper: PastPaper,
   nextShared: boolean
 ): Promise<void> {
+  if (await detectCloudflareBackend()) {
+    await cfTogglePaperShare(paper.id, nextShared);
+    return;
+  }
   const path = `papers/${paper.id}`;
   try {
     const ops: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [
@@ -616,6 +755,24 @@ export async function saveExaminerCheckToFirestore(params: {
   markSchemeSources: MarkingSchemeSource[];
   chargePages?: number;
 }): Promise<PastPaper> {
+  if (await detectCloudflareBackend()) {
+    const res = await cfSaveChecks({
+      paper: params.paper,
+      markSchemeSummary: params.markSchemeSummary,
+      markSchemeSources: params.markSchemeSources,
+      pages: [
+        {
+          pageNumber: params.pageNumber,
+          annotatedImageUrl: params.annotatedImageUrl,
+          annotations: params.annotations,
+          criteria: params.criteria,
+          pageScoreAwarded: params.pageScoreAwarded,
+          pageScoreTotal: params.pageScoreTotal,
+        },
+      ],
+    });
+    return res.updatedPaper;
+  }
   const { uid, subscription, paper, pageNumber } = params;
   const chargePages = Math.max(0, Math.round(params.chargePages ?? 0));
   const checkedAt = new Date().toISOString();
@@ -792,6 +949,15 @@ export async function saveFullPaperExaminerCheckToFirestore(params: {
   markSchemeSources: MarkingSchemeSource[];
   chargePages?: number;
 }): Promise<PastPaper> {
+  if (await detectCloudflareBackend()) {
+    const res = await cfSaveChecks({
+      paper: params.paper,
+      markSchemeSummary: params.markSchemeSummary,
+      markSchemeSources: params.markSchemeSources,
+      pages: params.checkedPages,
+    });
+    return res.updatedPaper;
+  }
   const { uid, subscription, paper } = params;
   const chargePages = Math.max(0, Math.round(params.chargePages ?? 0));
   const checkedAt = new Date().toISOString();
@@ -977,17 +1143,25 @@ export async function saveFullPaperExaminerCheckToFirestore(params: {
 
 export async function activateProPlanInFirestore(
   uid: string,
-  checksUsed: number,
+  _checksUsed: number,
   dodoSessionId: string
 ): Promise<void> {
+  if (await detectCloudflareBackend()) {
+    // Pro plan activation is already persisted server-side in D1 during Dodo confirm/reconcile/webhook.
+    return;
+  }
   const path = `users/${uid}`;
+  const cycle = getBillingWindow(new Date());
   try {
     await updateDoc(doc(db, 'users', uid), {
       planId: 'pro_20',
       planName: 'MarkMate Pro',
       priceUsdMonthly: PRO_PLAN_PRICE_USD,
       checksLimit: PRO_PLAN_MONTHLY_LIMIT,
-      status: checksUsed >= PRO_PLAN_MONTHLY_LIMIT ? 'limit_reached' : 'active',
+      checksUsed: 0,
+      billingCycleStart: cycle.start,
+      billingCycleEnd: cycle.end,
+      status: 'active',
       dodoSessionId: sanitizeId(dodoSessionId),
       updatedAt: serverTimestamp(),
     });
@@ -998,15 +1172,23 @@ export async function activateProPlanInFirestore(
 
 export async function switchToStarterInFirestore(
   uid: string,
-  checksUsed: number
+  _checksUsed?: number
 ): Promise<void> {
+  if (await detectCloudflareBackend()) {
+    await cfSwitchToStarter();
+    return;
+  }
   const path = `users/${uid}`;
+  const cycle = getBillingWindow(new Date());
   try {
     await updateDoc(doc(db, 'users', uid), {
       planId: 'starter_free',
-      planName: 'Starter Free',
-      priceUsdMonthly: 0,
-      checksLimit: FREE_PREVIEW_LIMIT,
+      planName: 'Free Tier',
+      priceUsdMonthly: FREE_PLAN_PRICE_USD,
+      checksLimit: FREE_PLAN_MONTHLY_LIMIT,
+      checksUsed: 0,
+      billingCycleStart: cycle.start,
+      billingCycleEnd: cycle.end,
       status: 'active',
       updatedAt: serverTimestamp(),
     });
@@ -1029,6 +1211,16 @@ function toIsoString(raw: unknown): string {
 }
 
 export function subscribePublicProfile(
+  uid: string,
+  onChange: (profile: PublicProfile | null) => void
+): Unsubscribe {
+  return subscribeAuto(
+    () => cfSubscribePublicProfile(uid, onChange),
+    () => subscribePublicProfileFirestore(uid, onChange)
+  );
+}
+
+function subscribePublicProfileFirestore(
   uid: string,
   onChange: (profile: PublicProfile | null) => void
 ): Unsubscribe {
@@ -1079,6 +1271,10 @@ export async function updatePublicProfile(
     accentTheme: ProfileAccentTheme;
   }
 ): Promise<void> {
+  if (await detectCloudflareBackend()) {
+    await cfUpdatePublicProfile(uid, input);
+    return;
+  }
   const path = `publicProfiles/${uid}`;
   const ref = doc(db, 'publicProfiles', uid);
   const cleanDisplayName = (input.displayName.trim() || 'MarkMate Member').slice(
@@ -1122,6 +1318,17 @@ export function subscribePaperLikes(
   currentUid: string | null,
   onChange: (summary: { likeCount: number; likedByMe: boolean }) => void
 ): Unsubscribe {
+  return subscribeAuto(
+    () => cfSubscribePaperLikes(paper.id, onChange),
+    () => subscribePaperLikesFirestore(paper, currentUid, onChange)
+  );
+}
+
+function subscribePaperLikesFirestore(
+  paper: PastPaper,
+  currentUid: string | null,
+  onChange: (summary: { likeCount: number; likedByMe: boolean }) => void
+): Unsubscribe {
   const likesCol = collection(db, 'papers', paper.id, 'likes');
   const q =
     currentUid && paper.ownerId === currentUid
@@ -1160,6 +1367,9 @@ export async function togglePaperLike(
   paper: PastPaper,
   currentlyLiked: boolean
 ): Promise<boolean> {
+  if (await detectCloudflareBackend()) {
+    return cfTogglePaperLike(paper.id);
+  }
   const path = `papers/${paper.id}/likes/${uid}`;
   const likeRef = doc(db, 'papers', paper.id, 'likes', uid);
 
@@ -1183,6 +1393,17 @@ export async function togglePaperLike(
 }
 
 export function subscribePaperComments(
+  paper: PastPaper,
+  currentUid: string | null,
+  onChange: (comments: PaperComment[]) => void
+): Unsubscribe {
+  return subscribeAuto(
+    () => cfSubscribePaperComments(paper.id, onChange),
+    () => subscribePaperCommentsFirestore(paper, currentUid, onChange)
+  );
+}
+
+function subscribePaperCommentsFirestore(
   paper: PastPaper,
   currentUid: string | null,
   onChange: (comments: PaperComment[]) => void
@@ -1239,6 +1460,25 @@ export async function addPaperComment(
   const cleanText = rawText.trim().slice(0, 1000);
   if (!cleanText) return;
 
+  if (await detectCloudflareBackend()) {
+    const authorName = (
+      profile?.displayName ||
+      user.displayName ||
+      user.email?.split('@')[0] ||
+      'MarkMate Member'
+    ).slice(0, 80);
+    const authorHandle = normalizeHandle(
+      profile?.handle || user.email?.split('@')[0] || authorName,
+      user.uid
+    );
+    await cfAddPaperComment(paper.id, {
+      text: cleanText,
+      authorName,
+      authorHandle,
+    });
+    return;
+  }
+
   const commentId = sanitizeId(
     `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   );
@@ -1275,9 +1515,227 @@ export async function deletePaperComment(
   paperId: string,
   commentId: string
 ): Promise<void> {
+  if (await detectCloudflareBackend()) {
+    await cfDeletePaperComment(paperId, commentId);
+    return;
+  }
   const path = `papers/${paperId}/comments/${commentId}`;
   try {
     await deleteDoc(doc(db, 'papers', paperId, 'comments', commentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeUserFolders(
+  uid: string,
+  onNext: (folders: StudyFolder[]) => void
+): Unsubscribe {
+  return subscribeAuto(
+    () => cfSubscribeUserFolders(onNext),
+    () => subscribeUserFoldersFirestore(uid, onNext)
+  );
+}
+
+function subscribeUserFoldersFirestore(
+  uid: string,
+  onNext: (folders: StudyFolder[]) => void
+): Unsubscribe {
+  const path = `users/${uid}/folders`;
+  const q = query(
+    collection(db, 'users', uid, 'folders'),
+    where('userId', '==', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rows: StudyFolder[] = [];
+      for (const docSnap of snapshot.docs) {
+        const d = docSnap.data();
+        rows.push({
+          id: String(d.id ?? docSnap.id),
+          userId: String(d.userId ?? uid),
+          name: sanitizeFolderName(String(d.name ?? 'Folder')),
+          color: validateFolderColor(d.color),
+          createdAt: toIsoString(d.createdAt),
+          updatedAt: toIsoString(d.updatedAt),
+        });
+      }
+      rows.sort((a, b) => a.name.localeCompare(b.name));
+      onNext(rows);
+    },
+    (error) => {
+      console.error('Folders subscription failed:', path, error);
+    }
+  );
+}
+
+export function subscribeUserBookmarks(
+  uid: string,
+  onNext: (bookmarks: PaperBookmark[]) => void
+): Unsubscribe {
+  return subscribeAuto(
+    () => cfSubscribeUserBookmarks(onNext),
+    () => subscribeUserBookmarksFirestore(uid, onNext)
+  );
+}
+
+function subscribeUserBookmarksFirestore(
+  uid: string,
+  onNext: (bookmarks: PaperBookmark[]) => void
+): Unsubscribe {
+  const path = `users/${uid}/bookmarks`;
+  const q = query(
+    collection(db, 'users', uid, 'bookmarks'),
+    where('userId', '==', uid),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const rows: PaperBookmark[] = [];
+      for (const docSnap of snapshot.docs) {
+        const d = docSnap.data();
+        rows.push({
+          paperId: String(d.paperId ?? docSnap.id),
+          userId: String(d.userId ?? uid),
+          folderId: typeof d.folderId === 'string' && d.folderId ? d.folderId : undefined,
+          paperTitle: String(d.paperTitle ?? 'Past Paper'),
+          board: d.board as ExamBoard,
+          paperCode: String(d.paperCode ?? ''),
+          createdAt: toIsoString(d.createdAt),
+          updatedAt: toIsoString(d.updatedAt),
+        });
+      }
+      rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      onNext(rows);
+    },
+    (error) => {
+      console.error('Bookmarks subscription failed:', path, error);
+    }
+  );
+}
+
+export async function createStudyFolder(
+  uid: string,
+  rawName: string,
+  color: FolderColor
+): Promise<StudyFolder> {
+  const name = sanitizeFolderName(rawName);
+  if (!name) {
+    throw new Error('Folder name cannot be empty.');
+  }
+  if (await detectCloudflareBackend()) {
+    return cfCreateStudyFolder(name, validateFolderColor(color));
+  }
+  const folderId = sanitizeId(makeSafeFolderId(name));
+  const path = `users/${uid}/folders/${folderId}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'folders', folderId), {
+      id: folderId,
+      userId: uid,
+      name,
+      color: validateFolderColor(color),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const nowIso = new Date().toISOString();
+    return {
+      id: folderId,
+      userId: uid,
+      name,
+      color: validateFolderColor(color),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteStudyFolder(
+  uid: string,
+  folderId: string,
+  bookmarksInFolder: PaperBookmark[]
+): Promise<void> {
+  if (await detectCloudflareBackend()) {
+    await cfDeleteStudyFolder(folderId);
+    return;
+  }
+  const path = `users/${uid}/folders/${folderId}`;
+  try {
+    const batch = writeBatch(db);
+    for (const bm of bookmarksInFolder) {
+      batch.update(doc(db, 'users', uid, 'bookmarks', bm.paperId), {
+        folderId: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.delete(doc(db, 'users', uid, 'folders', folderId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function savePaperBookmark(
+  uid: string,
+  paper: PastPaper,
+  folderId?: string,
+  alreadyBookmarked = false
+): Promise<void> {
+  if (await detectCloudflareBackend()) {
+    await cfSavePaperBookmark(paper, folderId);
+    return;
+  }
+  const path = `users/${uid}/bookmarks/${paper.id}`;
+  const cleanTitle = paper.title.trim().slice(0, 140) || 'Past Paper';
+  const cleanCode = paper.paperCode.trim().slice(0, 24) || 'PAPER';
+  try {
+    if (alreadyBookmarked) {
+      const payload: Record<string, unknown> = {
+        paperTitle: cleanTitle,
+        updatedAt: serverTimestamp(),
+        folderId: folderId ? sanitizeId(folderId) : deleteField(),
+      };
+      await updateDoc(doc(db, 'users', uid, 'bookmarks', paper.id), payload);
+      return;
+    }
+
+    const data: Record<string, unknown> = {
+      paperId: paper.id,
+      userId: uid,
+      paperTitle: cleanTitle,
+      board: paper.board,
+      paperCode: cleanCode,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (folderId) {
+      data.folderId = sanitizeId(folderId);
+    }
+    await setDoc(doc(db, 'users', uid, 'bookmarks', paper.id), data);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      alreadyBookmarked ? OperationType.UPDATE : OperationType.CREATE,
+      path
+    );
+  }
+}
+
+export async function removePaperBookmark(
+  uid: string,
+  paperId: string
+): Promise<void> {
+  if (await detectCloudflareBackend()) {
+    await cfRemovePaperBookmark(paperId);
+    return;
+  }
+  const path = `users/${uid}/bookmarks/${paperId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'bookmarks', paperId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

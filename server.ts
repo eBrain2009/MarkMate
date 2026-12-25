@@ -5,7 +5,6 @@ import { createServer as createViteServer } from 'vite';
 import type {
   AiModelPreference,
   ExamBoard,
-  ExaminerCheckMode,
   PageOcrLayout,
   PastPaper,
   SubscriptionPlanId,
@@ -21,18 +20,12 @@ import {
 } from './src/server/dodoService.ts';
 import { resolveSafeReturnOrigin } from './src/utils/dodoValidation.ts';
 import {
-  annotateNvidiaPageBatch,
-  isNvidiaNimConfigured,
-  runNvidiaExaminerCheck,
-  runNvidiaMarkScheme,
-} from './src/server/nvidiaNimService.ts';
-import {
   annotatePaperPageBatch,
   runExaminerCheckWithWebSearch,
   searchPaperMarkScheme,
 } from './src/server/openrouterService.ts';
 import { loadStore, saveStore } from './src/server/store.ts';
-import { isTavilyConfigured } from './src/utils/freeWebSearch.ts';
+import { isDeepSeekSearchConfigured } from './src/utils/freeWebSearch.ts';
 import { sanitizeOcrLayout } from './src/utils/ocrGrounding.ts';
 import {
   classifySafeApiError,
@@ -111,14 +104,13 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
-    const tavilyReady = isTavilyConfigured();
+    const webSearchReady = isDeepSeekSearchConfigured();
     res.json({
       ok: true,
       aiProvider: 'openrouter',
       aiModel: normalizeOpenRouterModel(process.env.OPENROUTER_MODEL),
-      nvidiaNimConfigured: isNvidiaNimConfigured(),
-      webSearchConfigured: tavilyReady,
-      webSearchProvider: tavilyReady ? 'tavily' : 'fallback',
+      webSearchConfigured: webSearchReady,
+      webSearchProvider: webSearchReady ? 'deepseek' : 'fallback',
     });
   });
 
@@ -285,7 +277,6 @@ async function startServer() {
       ocrLayout?: unknown;
       focusNote?: unknown;
       aiModelPreference?: unknown;
-      checkMode?: unknown;
     };
 
     const pageNumber = Number(body.pageNumber);
@@ -322,36 +313,23 @@ async function startServer() {
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
-    const checkMode: ExaminerCheckMode =
-      body.checkMode === 'preview' ? 'preview' : 'full';
 
     const ocrLayout = sanitizeOcrLayout(body.ocrLayout);
 
     try {
-      const result =
-        checkMode === 'preview'
-          ? await runNvidiaExaminerCheck({
-              paper: paperStub,
-              pageNumber,
-              pageImageDataUrl: body.rasterImageDataUrl,
-              ocrLayout,
-              focusNote,
-            })
-          : await runExaminerCheckWithWebSearch({
-              paper: paperStub,
-              pageNumber,
-              pageImageDataUrl: body.rasterImageDataUrl,
-              ocrLayout,
-              focusNote,
-              aiModelPreference,
-            });
+      const result = await runExaminerCheckWithWebSearch({
+        paper: paperStub,
+        pageNumber,
+        pageImageDataUrl: body.rasterImageDataUrl,
+        ocrLayout,
+        focusNote,
+        aiModelPreference,
+      });
       res.json(result);
     } catch (err) {
       const { status, message } = toSafeApiError(
         err,
-        checkMode === 'preview'
-          ? 'Preview check failed while querying NVIDIA NIM.'
-          : 'Examiner check failed while querying OpenRouter AI.'
+        'AI examiner check failed. Please try again.'
       );
       res.status(status).json({ error: message });
     }
@@ -372,7 +350,6 @@ async function startServer() {
       sampleImages?: unknown;
       focusNote?: unknown;
       aiModelPreference?: unknown;
-      checkMode?: unknown;
     };
 
     if (!body.paper) {
@@ -408,30 +385,19 @@ async function startServer() {
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
-    const checkMode: ExaminerCheckMode =
-      body.checkMode === 'preview' ? 'preview' : 'full';
 
     try {
-      const result =
-        checkMode === 'preview'
-          ? await runNvidiaMarkScheme({
-              paper: paperStub,
-              sampleImages,
-              focusNote,
-            })
-          : await searchPaperMarkScheme({
-              paper: paperStub,
-              sampleImages,
-              focusNote,
-              aiModelPreference,
-            });
+      const result = await searchPaperMarkScheme({
+        paper: paperStub,
+        sampleImages,
+        focusNote,
+        aiModelPreference,
+      });
       res.json(result);
     } catch (err) {
       const { status, message } = toSafeApiError(
         err,
-        checkMode === 'preview'
-          ? 'Preview mark scheme failed while querying NVIDIA NIM.'
-          : 'Mark scheme generation failed while querying OpenRouter AI.'
+        'Mark scheme generation failed. Please try again.'
       );
       res.status(status).json({ error: message });
     }
@@ -457,7 +423,6 @@ async function startServer() {
       }>;
       focusNote?: unknown;
       aiModelPreference?: unknown;
-      checkMode?: unknown;
     };
 
     if (!body.paper || !Array.isArray(body.pages) || body.pages.length === 0) {
@@ -520,32 +485,20 @@ async function startServer() {
         : undefined;
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
-    const checkMode: ExaminerCheckMode =
-      body.checkMode === 'preview' ? 'preview' : 'full';
 
     try {
-      const pageResults =
-        checkMode === 'preview'
-          ? await annotateNvidiaPageBatch({
-              paper: paperStub,
-              markSchemeSummary,
-              pages: validPages,
-              focusNote,
-            })
-          : await annotatePaperPageBatch({
-              paper: paperStub,
-              markSchemeSummary,
-              pages: validPages,
-              focusNote,
-              aiModelPreference,
-            });
+      const pageResults = await annotatePaperPageBatch({
+        paper: paperStub,
+        markSchemeSummary,
+        pages: validPages,
+        focusNote,
+        aiModelPreference,
+      });
       res.json({ pageResults });
     } catch (err) {
       const { status, message } = toSafeApiError(
         err,
-        checkMode === 'preview'
-          ? 'Preview batch check failed while querying NVIDIA NIM.'
-          : 'Batch examiner annotation failed while querying OpenRouter AI.'
+        'Batch examiner check failed. Please try again.'
       );
       res.status(status).json({ error: message });
     }

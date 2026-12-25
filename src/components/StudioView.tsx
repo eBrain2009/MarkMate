@@ -1,18 +1,17 @@
 import type { User } from 'firebase/auth';
 import {
+  AiCheckBurstMark,
   BookOpenCheck,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ClipboardCheck,
   Download,
   ExternalLink,
   FileDown,
   Flag,
   Heart,
   Layers,
-  Loader2,
   LogIn,
   Maximize2,
   MessageSquare,
@@ -22,7 +21,7 @@ import {
   Send,
   Trash2,
   XCircle,
-} from 'lucide-react';
+} from './HandIcons';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   addPaperComment,
@@ -34,7 +33,6 @@ import {
 } from '../services/firestoreService';
 import type {
   ExaminerAnnotation,
-  ExaminerCheckMode,
   MarkingCriterion,
   MarkingSchemeSource,
   PaperComment,
@@ -63,15 +61,21 @@ import {
 import { isLocalDraftPaperId } from '../utils/papers';
 import { formatRelativeDate, getProfileInitials } from '../utils/profiles';
 import {
-  COST_PER_PAGE_USD,
   canRunPaperCheck,
-  formatUsd,
-  getPageCostUsd,
+  formatCycleExpiryDate,
   getRemainingChecks,
-  isPaidPlan,
 } from '../utils/quota';
 import { AI_ACCURACY_DISCLAIMER } from '../utils/compliance';
 import { ExportPdfModal } from './ExportPdfModal';
+import { ExaminerCheckingOverlay } from './ExaminerCheckingOverlay';
+import {
+  InkCircle,
+  InkHighlight,
+  InkStrike,
+  InkTick,
+  InkUnderline,
+  MessyNote,
+} from './HandMarks';
 
 interface StudioViewProps {
   user: User | null;
@@ -197,9 +201,6 @@ export function StudioView({
   const [inspectorTab, setInspectorTab] =
     useState<StudioInspectorTab>('breakdown');
   const [focusNote, setFocusNote] = useState('');
-  const [checkMode, setCheckMode] = useState<ExaminerCheckMode>(
-    isPaidPlan(subscription) ? 'full' : 'preview'
-  );
   const [checking, setChecking] = useState(false);
   const [checkProgress, setCheckProgress] = useState<{
     stage: string;
@@ -412,16 +413,14 @@ export function StudioView({
   }
 
   const remainingChecks = getRemainingChecks(subscription);
+  const cycleExpiryLabel = formatCycleExpiryDate(subscription.billingCycleEnd);
   const fullPdfQuota = canRunPaperCheck(subscription, {
-    mode: checkMode,
     pageCount: sortedPages.length,
   });
   const singlePageQuota = canRunPaperCheck(subscription, {
-    mode: checkMode,
     pageCount: 1,
   });
   const quotaStatus = fullPdfQuota;
-  const paidUser = isPaidPlan(subscription);
   const hasAnnotations = currentPage.annotations.length > 0;
   const paperTotals = computePaperTotals(paper);
   const paperAccuracyPct =
@@ -458,16 +457,13 @@ export function StudioView({
     }
 
     if (!fullPdfQuota.allowed) {
-      setErrorMsg(fullPdfQuota.reason ?? 'Stable credits required.');
+      setErrorMsg(fullPdfQuota.reason ?? 'Insufficient credits for this check.');
       return;
     }
 
     setChecking(true);
     setCheckProgress({
-      stage:
-        checkMode === 'preview'
-          ? 'Preview: preparing marking criteria...'
-          : 'Stable: fetching marking scheme & checking sources...',
+      stage: 'Preparing marking scheme & checking sources...',
       current: 0,
       total: sortedPages.length,
     });
@@ -523,7 +519,6 @@ export function StudioView({
           paper: paperMeta,
           sampleImages,
           focusNote: focusNote.trim() || undefined,
-          checkMode,
         }),
       });
 
@@ -596,7 +591,6 @@ export function StudioView({
             markSchemeSummary,
             pages: batchPagesPayload,
             focusNote: focusNote.trim() || undefined,
-            checkMode,
           }),
         });
 
@@ -628,10 +622,7 @@ export function StudioView({
             : `pages ${slice[0].pageNumber}–${slice[slice.length - 1].pageNumber}`;
 
         setCheckProgress({
-          stage:
-            checkMode === 'preview'
-              ? `Preview checking ${rangeLabel} of ${targetSortedPages.length}...`
-              : `Stable checking ${rangeLabel} of ${targetSortedPages.length}...`,
+          stage: `Checking ${rangeLabel} of ${targetSortedPages.length}...`,
           current: start,
           total: targetSortedPages.length,
         });
@@ -718,7 +709,7 @@ export function StudioView({
         checkedPages,
         markSchemeSummary,
         markSchemeSources,
-        chargePages: checkMode === 'full' ? checkedPages.length : 0,
+        chargePages: checkedPages.length,
       });
 
       onPaperUpdated(savedPaper);
@@ -745,17 +736,27 @@ export function StudioView({
     }
 
     if (!singlePageQuota.allowed) {
-      setErrorMsg(singlePageQuota.reason ?? 'Stable credits required.');
+      setErrorMsg(singlePageQuota.reason ?? 'Insufficient credits for this check.');
       return;
     }
 
     setChecking(true);
+    setCheckProgress({
+      stage: `Scanning OCR on page ${currentPage.pageNumber}...`,
+      current: 0,
+      total: 1,
+    });
     try {
       let targetPaper = paper;
       if (isLocalDraftPaperId(targetPaper.id)) {
         if (!onEnsureSavedPaper) {
           throw new Error('Save this worksheet to your library before running AI Examiner.');
         }
+        setCheckProgress({
+          stage: 'Saving worksheet pages to your library...',
+          current: 0,
+          total: 1,
+        });
         const persisted = await onEnsureSavedPaper();
         if (!persisted) {
           throw new Error('Could not save this draft before AI checking.');
@@ -773,6 +774,12 @@ export function StudioView({
         rasterizeImageToAiJpegDataUrl(targetPage.originalImageUrl, 960),
         extractPageOcrLayout(targetPage.originalImageUrl),
       ]);
+
+      setCheckProgress({
+        stage: `Checking page ${targetPage.pageNumber} against mark scheme...`,
+        current: 0,
+        total: 1,
+      });
 
       const res = await fetch('/api/examiner/check', {
         method: 'POST',
@@ -797,7 +804,6 @@ export function StudioView({
           rasterImageDataUrl: rasterJpeg,
           ocrLayout,
           focusNote: focusNote.trim() || undefined,
-          checkMode,
         }),
       });
 
@@ -822,6 +828,12 @@ export function StudioView({
         );
       }
 
+      setCheckProgress({
+        stage: `Drawing examiner annotations on page ${targetPage.pageNumber}...`,
+        current: 1,
+        total: 1,
+      });
+
       const annotatedDataUrl = await renderExaminerAnnotatedImage({
         originalImageUrl: targetPage.originalImageUrl,
         annotations: payload.annotations,
@@ -829,6 +841,12 @@ export function StudioView({
         scoreTotal: payload.pageScoreTotal,
         board: targetPaper.board,
         paperCode: targetPaper.paperCode,
+      });
+
+      setCheckProgress({
+        stage: 'Saving result to your library...',
+        current: 1,
+        total: 1,
       });
 
       const savedPaper = await saveExaminerCheckToFirestore({
@@ -844,7 +862,7 @@ export function StudioView({
         pageScoreTotal: payload.pageScoreTotal,
         markSchemeSummary: payload.markSchemeSummary ?? '',
         markSchemeSources: payload.markSchemeSources ?? [],
-        chargePages: checkMode === 'full' ? 1 : 0,
+        chargePages: 1,
       });
 
       onPaperUpdated(savedPaper);
@@ -857,6 +875,7 @@ export function StudioView({
       );
     } finally {
       setChecking(false);
+      setCheckProgress(null);
     }
   }
 
@@ -974,7 +993,7 @@ export function StudioView({
       )}
 
       {/* Single Unified Studio Toolbar */}
-      <div className="flex flex-col gap-2 rounded-2xl border border-slate-200/90 bg-white px-3 py-2.5 sm:px-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] lg:flex-row lg:flex-wrap xl:flex-nowrap lg:items-center lg:justify-between">
+      <div className="paper-card flex flex-col gap-2 rounded-2xl border-l-[4px] border-l-[#d97706]/85 dark:border-l-[#facc15]/85 px-3 py-2.5 sm:px-3.5 lg:flex-row lg:flex-wrap xl:flex-nowrap lg:items-center lg:justify-between">
         {/* Left: Page Nav + View Mode Switch */}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center w-full lg:w-auto min-w-0">
           <div
@@ -1037,7 +1056,7 @@ export function StudioView({
           <div
             role="tablist"
             aria-label="Page display mode"
-            className="studio-toolbar-track grid grid-cols-3 sm:inline-flex items-center gap-0.5 rounded-xl bg-slate-100 p-0.5 ring-1 ring-inset ring-slate-200/70 w-full sm:w-auto"
+            className="studio-toolbar-track grid grid-cols-3 sm:inline-flex items-center gap-0.5 rounded-xl border border-dashed border-slate-300/80 bg-slate-100/90 p-0.5 w-full sm:w-auto"
           >
             {(
               [
@@ -1045,12 +1064,19 @@ export function StudioView({
                   id: 'annotated',
                   mobileLabel: 'Annotated',
                   label: 'Annotated',
+                  tone: 'red',
                 },
-                { id: 'split', mobileLabel: 'Split', label: 'Side-by-Side' },
+                {
+                  id: 'split',
+                  mobileLabel: 'Split',
+                  label: 'Side-by-Side',
+                  tone: 'amber',
+                },
                 {
                   id: 'original',
                   mobileLabel: 'Original',
                   label: 'Original',
+                  tone: 'ink',
                 },
               ] as const
             ).map((mode) => {
@@ -1062,14 +1088,28 @@ export function StudioView({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setViewMode(mode.id)}
-                  className={`min-h-[34px] sm:min-h-[28px] px-2.5 sm:px-3 py-1 text-xs font-medium rounded-lg transition-all whitespace-nowrap text-center ${
+                  className={`min-h-[34px] sm:min-h-[30px] px-2.5 sm:px-3 py-1 font-hand text-[16px] font-bold leading-none tracking-wide rounded-lg transition-all whitespace-nowrap text-center ${
                     active
                       ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span className="2xl:hidden">{mode.mobileLabel}</span>
-                  <span className="hidden 2xl:inline">{mode.label}</span>
+                  <span className="2xl:hidden">
+                    {active ? (
+                      <InkUnderline tone={mode.tone}>
+                        {mode.mobileLabel}
+                      </InkUnderline>
+                    ) : (
+                      mode.mobileLabel
+                    )}
+                  </span>
+                  <span className="hidden 2xl:inline">
+                    {active ? (
+                      <InkUnderline tone={mode.tone}>{mode.label}</InkUnderline>
+                    ) : (
+                      mode.label
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -1118,10 +1158,10 @@ export function StudioView({
               onClick={() => setShowThumbnails((s) => !s)}
               aria-pressed={showThumbnails}
               title="Toggle page thumbnail strip"
-              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 font-hand text-[15px] font-bold leading-none transition-colors whitespace-nowrap shrink-0 ${
                 showThumbnails
                   ? 'border-blue-800 bg-blue-50 text-blue-900'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  : 'border-dashed border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
               <Layers className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1139,10 +1179,10 @@ export function StudioView({
                 ? 'Exit focus view (Esc)'
                 : 'Expand page view across full width'
             }
-            className={`hidden xl:inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`hidden xl:inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 font-hand text-[15px] font-bold leading-none transition-colors whitespace-nowrap shrink-0 ${
               focusExpanded
                 ? 'border-slate-900 bg-slate-900 text-white'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                : 'border-dashed border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
             {focusExpanded ? (
@@ -1158,7 +1198,7 @@ export function StudioView({
             disabled={checking}
             onClick={() => setShowExportModal(true)}
             data-testid="download-annotated-pdf-btn"
-            className="inline-flex flex-1 sm:flex-none h-8 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="inline-flex flex-1 sm:flex-none h-8 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 font-hand text-[16px] font-bold leading-none tracking-wide text-white hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Export .PDF</span>
@@ -1169,7 +1209,7 @@ export function StudioView({
               href={annotatedSrc}
               download={`${paper.paperCode.replace(/\//g, '-')}-page-${currentPage.pageNumber}-annotated.png`}
               title="Download current page as PNG"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 font-hand text-[15px] font-bold leading-none text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">PNG</span>
@@ -1195,43 +1235,24 @@ export function StudioView({
             }`}
           >
             {checking || renderingComposite ? (
-              <div className="flex min-h-[480px] flex-col items-center justify-center rounded-xl border border-slate-200/90 bg-white paper-sheet-shadow p-8 text-center">
-                <Loader2
-                  className="h-8 w-8 animate-spin text-blue-800"
-                  aria-hidden="true"
-                />
-                <p className="mt-4 font-display text-base font-semibold text-slate-900">
-                  {checking
-                    ? checkProgress?.stage ??
-                      'Analyzing paper & generating examiner annotations...'
-                    : 'Compositing examiner ink markings...'}
-                </p>
-                {checking && checkProgress && checkProgress.total > 0 && (
-                  <div className="mt-3 w-full max-w-xs space-y-1.5">
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-blue-800 transition-all duration-300"
-                        style={{
-                          width: `${Math.max(
-                            8,
-                            Math.round(
-                              (checkProgress.current / checkProgress.total) * 100
-                            )
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                    <p className="text-[11px] font-mono tabular-nums text-slate-500">
-                      {checkProgress.current} / {checkProgress.total} pages
-                      processed
-                    </p>
-                  </div>
-                )}
-                <p className="mt-2 max-w-md text-xs text-slate-500">
-                  Checking {paper.board} {paper.paperCode} ({paper.session})
-                  via the AI Examiner model and marking every page.
-                </p>
-              </div>
+              <ExaminerCheckingOverlay
+                checking={checking}
+                renderingComposite={renderingComposite}
+                stage={checkProgress?.stage}
+                current={checkProgress?.current ?? 0}
+                total={checkProgress?.total ?? sortedPages.length}
+                pageNumbers={sortedPages.map((p) => p.pageNumber)}
+                activePageNumber={currentPage.pageNumber}
+                pageImageUrl={
+                  sortedPages.find(
+                    (p) => p.pageNumber === (checkProgress?.current ?? 0) + 1
+                  )?.originalImageUrl ?? currentPage.originalImageUrl
+                }
+                paperTitle={paper.title}
+                board={paper.board}
+                paperCode={paper.paperCode}
+                session={paper.session}
+              />
             ) : viewMode === 'split' ? (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <figure className="rounded-xl border border-slate-200/80 bg-white p-2.5 paper-sheet-shadow">
@@ -1294,7 +1315,7 @@ export function StudioView({
             <div
               aria-label="Page thumbnails"
               data-testid="studio-thumbnail-strip"
-              className="rounded-2xl border border-slate-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+              className="paper-card rounded-2xl p-3"
             >
               <div className="mb-2.5 flex items-center justify-between px-1">
                 <span className="text-xs font-semibold text-slate-700">
@@ -1453,16 +1474,41 @@ export function StudioView({
         <div
           className={`${
             focusExpanded ? 'hidden' : 'xl:col-span-5'
-          } space-y-4 min-w-0 xl:sticky xl:top-[7.25rem]`}
+          } space-y-4 min-w-0 xl:sticky xl:top-[5rem]`}
         >
-          {/* Primary Action & Score Card */}
-          <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          {/* Primary Action & Score Card — Ruled Examiner Sheet */}
+          <div className="exam-lined-sheet paper-card relative rounded-2xl pl-11 pr-4 py-4 sm:pl-12 sm:pr-5 sm:py-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="font-display text-base font-semibold tracking-tight text-slate-900">
-                  AI Examiner Check
-                </h2>
-                <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <AiCheckBurstMark
+                    className="h-6 w-6 shrink-0 text-[#dc2626] dark:text-[#ff5a5f]"
+                    aria-hidden="true"
+                  />
+                  <h2 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900">
+                    AI Examiner{' '}
+                    <InkUnderline tone="red" double>
+                      Check
+                    </InkUnderline>
+                  </h2>
+                  {paperTotals.checkedPages > 0 ? (
+                    <span className="inline-flex items-center gap-1">
+                      <InkTick size={15} />
+                      <MessyNote tone="green" rotate={-3} className="text-xl">
+                        marked!
+                      </MessyNote>
+                    </span>
+                  ) : (
+                    <MessyNote
+                      tone="red"
+                      rotate={-3}
+                      className="text-xl hidden sm:inline-block"
+                    >
+                      red ink!
+                    </MessyNote>
+                  )}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
                   Marks all {sortedPages.length}{' '}
                   {sortedPages.length === 1 ? 'page' : 'pages'} against{' '}
                   {paper.board} standards with red-ink annotations.
@@ -1471,30 +1517,35 @@ export function StudioView({
 
               {(paperTotals.checkedPages > 0 ||
                 typeof currentPage.pageScoreTotal === 'number') && (
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 text-right shrink-0">
+                <div className="text-right shrink-0 pt-0.5">
                   {paperTotals.checkedPages > 0 && paperTotals.total > 0 ? (
-                    <>
-                      <div className="text-[11px] font-medium text-slate-500">
-                        Total ({paperTotals.checkedPages}/
-                        {paperTotals.totalPages}p)
-                      </div>
-                      <div className="flex items-baseline justify-end gap-1.5">
-                        <span className="font-mono text-base font-bold tabular-nums text-red-700">
+                    <div className="flex flex-col items-end gap-1">
+                      <InkCircle tone="red" className="px-3 py-1">
+                        <span className="font-messy text-3xl font-bold leading-none tabular-nums text-[#dc2626] dark:text-[#ff5a5f]">
                           {paperTotals.awarded}/{paperTotals.total}
                         </span>
+                      </InkCircle>
+                      <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-slate-500">
+                        <span>
+                          {paperTotals.checkedPages}/{paperTotals.totalPages}p
+                        </span>
                         {paperGradeBand && (
-                          <span className="font-mono text-[11px] font-bold text-slate-700">
+                          <InkHighlight
+                            tone="amber"
+                            className="font-bold text-slate-900"
+                          >
                             {paperGradeBand.grade}
-                          </span>
+                          </InkHighlight>
                         )}
                       </div>
-                    </>
-                  ) : (
-                    <div className="font-mono text-xs font-semibold tabular-nums text-slate-700">
-                      P{currentPage.pageNumber}:{' '}
-                      {currentPage.pageScoreAwarded ?? 0}/
-                      {currentPage.pageScoreTotal ?? 0}
                     </div>
+                  ) : (
+                    <InkCircle tone="red" className="px-2.5 py-0.5">
+                      <span className="font-messy text-2xl font-bold leading-none tabular-nums text-[#dc2626] dark:text-[#ff5a5f]">
+                        {currentPage.pageScoreAwarded ?? 0}/
+                        {currentPage.pageScoreTotal ?? 0}
+                      </span>
+                    </InkCircle>
                   )}
                 </div>
               )}
@@ -1502,7 +1553,7 @@ export function StudioView({
 
             {paperAccuracyPct !== null && (
               <div className="space-y-1">
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70">
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${
                       paperAccuracyPct >= 75
@@ -1533,10 +1584,12 @@ export function StudioView({
             <div className="space-y-1.5">
               <label
                 htmlFor="focus-note-input"
-                className="block text-xs font-medium text-slate-700"
+                className="block font-hand text-[17px] font-bold leading-tight text-slate-900"
               >
                 Examiner Focus Note{' '}
-                <span className="font-normal text-slate-400">(optional)</span>
+                <span className="font-sans text-[11px] font-normal text-slate-500">
+                  (optional)
+                </span>
               </label>
               <input
                 id="focus-note-input"
@@ -1544,7 +1597,7 @@ export function StudioView({
                 value={focusNote}
                 onChange={(e) => setFocusNote(e.target.value)}
                 placeholder={getFocusNotePlaceholder(paper.subject)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300/90 bg-white/95 px-3 py-2 text-base sm:text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none"
               />
               <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {FOCUS_QUICK_CHIPS.map((chip) => {
@@ -1556,10 +1609,10 @@ export function StudioView({
                       key={chip}
                       type="button"
                       onClick={() => appendFocusChip(chip)}
-                      className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      className={`rounded-md border px-2 py-1 font-hand text-[14px] font-bold leading-none transition-colors whitespace-nowrap ${
                         selected
-                          ? 'border-blue-800 bg-blue-50 text-blue-900'
-                          : 'border-slate-200/90 bg-slate-50/80 text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900'
+                          ? 'border-[#dc2626] bg-red-50 text-[#dc2626] dark:border-[#ff5a5f] dark:text-[#ff5a5f]'
+                          : 'border-dashed border-slate-300 bg-white/80 text-slate-700 hover:border-slate-500 hover:text-slate-900'
                       }`}
                     >
                       + {chip}
@@ -1587,80 +1640,26 @@ export function StudioView({
               </div>
             )}
 
-            <div
-              className="border-t border-slate-100 pt-3.5 space-y-1.5"
-              data-testid="check-mode-selector"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-700">
-                  Check mode
-                </span>
-                <div
-                  role="radiogroup"
-                  aria-label="Examiner check mode"
-                  className="studio-toolbar-track inline-flex rounded-lg bg-slate-100 p-0.5 ring-1 ring-inset ring-slate-200/70"
-                >
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={checkMode === 'preview'}
-                    data-testid="check-mode-preview"
-                    disabled={checking}
-                    onClick={() => setCheckMode('preview')}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all disabled:opacity-50 ${
-                      checkMode === 'preview'
-                        ? 'bg-slate-900 text-white shadow-[0_1px_2px_rgba(15,23,42,0.12)]'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Preview
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={checkMode === 'full'}
-                    data-testid="check-mode-full"
-                    disabled={checking}
-                    onClick={() => setCheckMode('full')}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-all disabled:opacity-50 ${
-                      checkMode === 'full'
-                        ? 'bg-blue-800 text-white shadow-[0_1px_2px_rgba(29,78,216,0.2)]'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Stable
-                  </button>
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-500 leading-snug">
-                {checkMode === 'preview'
-                  ? 'Free for all users · No credits consumed'
-                  : `Only paid users can use · Consumes credit (${formatUsd(COST_PER_PAGE_USD)} / page)`}
-              </p>
-            </div>
-
-            <div className="space-y-2.5 pt-0.5">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+            <div className="space-y-2.5 border-t border-dashed border-slate-300/80 pt-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span
                   className={
                     user
-                      ? 'font-mono tabular-nums text-slate-600 whitespace-nowrap shrink-0'
+                      ? 'font-mono tabular-nums text-slate-700 whitespace-nowrap shrink-0'
                       : 'text-slate-500 whitespace-nowrap shrink-0'
                   }
                 >
-                  {!user
-                    ? 'Sign in required to save AI checks'
-                    : checkMode === 'preview'
-                      ? 'Free for all users'
-                      : paidUser
-                        ? `${remainingChecks} pages left (${formatUsd(getPageCostUsd(remainingChecks))})`
-                        : 'Paid plan required for Stable'}
+                  {!user ? (
+                    'Sign in required to save AI checks'
+                  ) : (
+                    <InkHighlight tone="amber" className="font-semibold text-slate-900">
+                      {remainingChecks.toLocaleString()} credits left
+                    </InkHighlight>
+                  )}
                 </span>
                 {user && user.emailVerified && (
                   <span className="font-mono tabular-nums text-slate-500 whitespace-nowrap shrink-0">
-                    {checkMode === 'preview'
-                      ? 'Free'
-                      : `${formatUsd(COST_PER_PAGE_USD)} / page`}
+                    1 credit = 1 page · resets {cycleExpiryLabel}
                   </span>
                 )}
               </div>
@@ -1672,23 +1671,21 @@ export function StudioView({
                     disabled={checking}
                     onClick={() => void handleRunFullPaperCheck()}
                     data-testid="check-entire-pdf-btn"
-                    className="inline-flex w-full min-h-[40px] items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-blue-800 rounded-lg hover:bg-blue-900 transition-colors disabled:opacity-50 whitespace-nowrap"
+                    className="inline-flex w-full min-h-[42px] items-center justify-center gap-2 px-4 py-2 font-hand text-[19px] font-bold leading-none tracking-wide text-white bg-blue-800 rounded-lg hover:bg-blue-900 transition-colors disabled:opacity-50 whitespace-nowrap"
                   >
                     {checking ? (
                       <>
-                        <Loader2
-                          className="h-4 w-4 animate-spin"
+                        <AiCheckBurstMark
+                          className="check-burst-spin h-5 w-5"
                           aria-hidden="true"
                         />
-                        <span>Checking PDF...</span>
+                        <span>Marking in progress...</span>
                       </>
                     ) : (
                       <>
-                        <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+                        <AiCheckBurstMark className="h-5 w-5" aria-hidden="true" />
                         <span>
-                          {checkMode === 'preview'
-                            ? `Check Entire PDF (${sortedPages.length}p · Free)`
-                            : `Check Entire PDF (${sortedPages.length}p · ${formatUsd(fullPdfQuota.costUsd)})`}
+                          {`Check Entire PDF (${sortedPages.length} ${sortedPages.length === 1 ? 'credit' : 'credits'})`}
                         </span>
                       </>
                     )}
@@ -1697,53 +1694,60 @@ export function StudioView({
                   <button
                     type="button"
                     onClick={onGoToBilling}
-                    className="inline-flex w-full min-h-[40px] items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
+                    className="inline-flex w-full min-h-[42px] items-center justify-center gap-2 px-4 py-2 font-hand text-[17px] font-bold leading-none tracking-wide text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
                   >
-                    <span>Upgrade to Pro ($20/mo)</span>
+                    <span>Upgrade to Pro ($20/mo · 1,000 credits)</span>
                   </button>
                 )
               ) : (
                 <button
                   type="button"
                   onClick={onRequireAuth}
-                  className="inline-flex w-full min-h-[40px] items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
+                  className="inline-flex w-full min-h-[42px] items-center justify-center gap-2 px-4 py-2 font-hand text-[19px] font-bold leading-none tracking-wide text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
                 >
                   <LogIn className="h-4 w-4" aria-hidden="true" />
                   <span>Sign in to Run AI Check</span>
                 </button>
               )}
 
-              {user && user.emailVerified && sortedPages.length > 1 && (
-                <div className="space-y-1.5 border-t border-slate-100 pt-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      disabled={checking || !singlePageQuota.allowed}
-                      onClick={() => void handleRunExaminerCheck()}
-                      className="font-medium text-slate-600 hover:text-blue-800 hover:underline disabled:opacity-50 whitespace-nowrap"
-                    >
-                      {checkMode === 'preview'
-                        ? `Re-check Page ${currentPage.pageNumber} only (Free)`
-                        : `Re-check Page ${currentPage.pageNumber} only (${formatUsd(COST_PER_PAGE_USD)})`}
-                    </button>
+              {((user && user.emailVerified && sortedPages.length > 1) ||
+                paperTotals.checkedPages > 0) && (
+                <div className="space-y-1.5 border-t border-dashed border-slate-300/70 pt-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {user && user.emailVerified && sortedPages.length > 1 ? (
+                      <button
+                        type="button"
+                        disabled={checking || !singlePageQuota.allowed}
+                        onClick={() => void handleRunExaminerCheck()}
+                        className="font-medium text-slate-600 hover:text-blue-800 hover:underline disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {`Re-check Page ${currentPage.pageNumber} only (1 credit)`}
+                      </button>
+                    ) : (
+                      <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                        {paperTotals.checkedPages}{' '}
+                        {paperTotals.checkedPages === 1 ? 'page' : 'pages'} marked
+                      </span>
+                    )}
 
                     {paperTotals.checkedPages > 0 && (
                       <button
                         type="button"
                         disabled={checking}
                         onClick={() => setShowExportModal(true)}
-                        className="inline-flex items-center gap-1 font-semibold text-slate-900 hover:text-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                        data-testid="card-export-pdf-btn"
+                        className="inline-flex items-center gap-1.5 font-hand text-[17px] font-bold leading-none text-slate-900 hover:text-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
                       >
                         <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Export Report</span>
+                        <span>Export Annotated PDF</span>
                       </button>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-500 leading-snug">
-                    {checkMode === 'preview'
-                      ? 'Preview is free for all users and never uses credits.'
-                      : `Stable mode costs ${formatUsd(COST_PER_PAGE_USD)} per page checked. Switch to Preview anytime for free checks.`}
-                  </p>
+                  {user && user.emailVerified && sortedPages.length > 1 && (
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      Each checked page uses 1 credit. Monthly credits expire 1 month after your cycle start.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1754,7 +1758,7 @@ export function StudioView({
           </div>
 
           {/* 3-Tab Examiner Inspector */}
-          <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="paper-card rounded-2xl overflow-hidden">
             <div
               role="tablist"
               aria-label="Examiner inspector tabs"
@@ -1790,17 +1794,33 @@ export function StudioView({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setInspectorTab(tab.id)}
-                    className={`rounded-lg px-2 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+                    className={`rounded-lg px-2 py-2 font-hand text-[16px] font-bold leading-none transition-all whitespace-nowrap ${
                       active
                         ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <span>{tab.label}</span>
+                    <span>
+                      {active ? (
+                        <InkUnderline
+                          tone={
+                            tab.id === 'breakdown'
+                              ? 'red'
+                              : tab.id === 'scheme'
+                                ? 'amber'
+                                : 'green'
+                          }
+                        >
+                          {tab.label}
+                        </InkUnderline>
+                      ) : (
+                        tab.label
+                      )}
+                    </span>
                     {tab.count > 0 && (
                       <span
-                        className={`ml-1 font-mono text-[10px] tabular-nums ${
-                          active ? 'text-blue-800' : 'text-slate-400'
+                        className={`ml-1.5 font-mono text-[10px] tabular-nums ${
+                          active ? 'text-[#dc2626] dark:text-[#ff5a5f]' : 'text-slate-400'
                         }`}
                       >
                         {tab.count}
@@ -1816,8 +1836,11 @@ export function StudioView({
                 <>
                   {currentPage.annotations.length === 0 &&
                   currentPage.criteria.length === 0 ? (
-                    <div className="rounded-xl bg-slate-50/80 px-4 py-7 text-center space-y-1.5">
-                      <p className="text-xs font-semibold text-slate-700">
+                    <div className="rounded-xl border border-dashed border-slate-300/80 bg-slate-50/70 px-4 py-7 text-center space-y-1.5">
+                      <MessyNote tone="ink" rotate={-2} className="text-2xl">
+                        ready to mark!
+                      </MessyNote>
+                      <p className="text-xs font-semibold text-slate-800">
                         No examiner marks on Page {currentPage.pageNumber} yet
                       </p>
                       <p className="mx-auto max-w-[34ch] text-xs leading-relaxed text-slate-500">
@@ -1885,6 +1908,16 @@ export function StudioView({
                                       {ann.markCode ? ` · ${ann.markCode}` : ''}
                                     </span>
                                     <div className="flex items-center gap-1 shrink-0">
+                                      {ann.kind === 'strike' && (
+                                        <span className="font-mono text-[10px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5">
+                                          Strike
+                                        </span>
+                                      )}
+                                      {ann.kind === 'highlight' && (
+                                        <span className="font-mono text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                                          Highlight
+                                        </span>
+                                      )}
                                       {ann.kind === 'graph' && ann.graphSpec && (
                                         <span
                                           className="font-mono text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5"
@@ -1911,6 +1944,25 @@ export function StudioView({
                                       )}
                                     </div>
                                   </div>
+                                  {ann.kind === 'strike' && ann.anchorText && (
+                                    <div className="mt-2.5 mb-1 pl-0.5">
+                                      <InkStrike
+                                        correction={ann.correction}
+                                        correctionTone="green"
+                                        className="font-hand text-[17px] font-semibold text-slate-900"
+                                      >
+                                        {ann.anchorText}
+                                      </InkStrike>
+                                    </div>
+                                  )}
+                                  {ann.kind !== 'strike' && ann.correction && (
+                                    <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                                      <span aria-hidden="true">→</span>
+                                      <span className="font-hand text-[16px] leading-none">
+                                        {ann.correction}
+                                      </span>
+                                    </div>
+                                  )}
                                   <p className="mt-1 text-slate-800 leading-snug">
                                     {ann.label}
                                   </p>
@@ -2015,7 +2067,7 @@ export function StudioView({
                       aria-hidden="true"
                     />
                     <h3 className="font-display text-sm font-semibold text-slate-900">
-                      Syllabus Marking Scheme
+                      Syllabus <InkUnderline tone="amber">Marking Scheme</InkUnderline>
                     </h3>
                   </div>
 
@@ -2136,17 +2188,24 @@ export function StudioView({
       <div
         id="paper-discussion"
         ref={discussionRef}
-        className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 space-y-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+        className="paper-card rounded-2xl border-l-[4px] border-l-[#059669]/80 dark:border-l-[#4ade80]/80 p-5 sm:p-6 space-y-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-baseline gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dashed border-slate-300/90 pb-4">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
             <MessageSquare
-              className="h-4 w-4 self-center text-slate-600"
+              className="h-4 w-4 self-center text-[#059669] dark:text-[#4ade80]"
               aria-hidden="true"
             />
-            <h2 className="font-display text-base font-semibold tracking-tight text-slate-900">
-              Discussion &amp; Comments
+            <h2 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900">
+              <InkUnderline tone="green">Discussion</InkUnderline> &amp; Comments
             </h2>
+            <MessyNote
+              tone="green"
+              rotate={-2}
+              className="text-xl hidden sm:inline-block"
+            >
+              ask Qs &amp; tips!
+            </MessyNote>
             <span className="font-mono text-xs tabular-nums text-slate-500">
               {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
             </span>
@@ -2157,10 +2216,10 @@ export function StudioView({
             disabled={liking}
             onClick={() => void handleLikeClick()}
             aria-pressed={Boolean(paper.likedByMe)}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 font-hand text-[16px] font-bold leading-none transition-colors ${
               paper.likedByMe
-                ? 'border-red-200 bg-red-50 text-red-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                ? 'border-red-300 bg-red-50 text-red-700'
+                : 'border-dashed border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50'
             }`}
           >
             <Heart
@@ -2170,7 +2229,7 @@ export function StudioView({
               aria-hidden="true"
             />
             <span>{paper.likedByMe ? 'Liked' : 'Like'}</span>
-            <span className="font-mono tabular-nums text-slate-500">
+            <span className="font-mono text-xs tabular-nums text-slate-500">
               {paper.likeCount ?? 0}
             </span>
           </button>
@@ -2190,14 +2249,14 @@ export function StudioView({
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
               placeholder="Ask about a step in the marking scheme, share an alternative method, or leave feedback..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:bg-white focus:outline-none transition-colors"
+              className="w-full rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:border-solid focus:bg-white focus:outline-none transition-colors"
             />
             {commentError && (
               <p role="alert" className="text-xs text-red-700">
                 {commentError}
               </p>
             )}
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-[11px] text-slate-500">
                 Commenting as{' '}
                 <button
@@ -2214,7 +2273,7 @@ export function StudioView({
               <button
                 type="submit"
                 disabled={postingComment || !commentText.trim()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 font-hand text-[16px] font-bold leading-none tracking-wide text-white shadow-xs hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{postingComment ? 'Posting...' : 'Post Comment'}</span>
@@ -2222,14 +2281,14 @@ export function StudioView({
             </div>
           </form>
         ) : (
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-dashed border-slate-200 pb-4">
             <span className="text-xs text-slate-600">
               Sign in with your MarkMate account to like past papers and join the discussion.
             </span>
             <button
               type="button"
               onClick={onRequireAuth}
-              className="inline-flex h-8 items-center gap-1.5 self-start sm:self-auto rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex h-8 items-center gap-1.5 self-start sm:self-auto rounded-lg bg-slate-900 px-3.5 font-hand text-[16px] font-bold leading-none tracking-wide text-white shadow-xs hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Sign in to Comment</span>
@@ -2310,6 +2369,8 @@ export function StudioView({
       <ExportPdfModal
         open={showExportModal}
         paper={paper}
+        comments={comments}
+        defaultStudentName={currentProfile?.displayName || user?.displayName || ''}
         currentPageNumber={currentPage.pageNumber}
         onClose={() => setShowExportModal(false)}
       />

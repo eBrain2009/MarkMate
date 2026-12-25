@@ -1,7 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import type { PastPaper, SubscriptionState } from '../types.ts';
-import { FREE_PREVIEW_LIMIT } from '../utils/quota.ts';
+import {
+  FREE_PLAN_MONTHLY_LIMIT,
+  computeOneMonthBillingCycle,
+} from '../utils/quota.ts';
 
 export interface DodoPaymentRecord {
   uid?: string;
@@ -30,19 +33,15 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.resolve(DATA_DIR, 'markmate-store.json');
 
 function createEmptySubscription(): SubscriptionState {
-  const now = new Date();
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const end = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)
-  );
+  const cycle = computeOneMonthBillingCycle(new Date());
   return {
     planId: 'starter_free',
-    planName: 'Starter Free',
+    planName: 'Free Tier',
     priceUsdMonthly: 0,
-    checksLimit: FREE_PREVIEW_LIMIT,
+    checksLimit: FREE_PLAN_MONTHLY_LIMIT,
     checksUsed: 0,
-    billingCycleStart: start.toISOString(),
-    billingCycleEnd: end.toISOString(),
+    billingCycleStart: cycle.start,
+    billingCycleEnd: cycle.end,
     status: 'active',
     ledger: [],
   };

@@ -1,5 +1,6 @@
 import type { User } from 'firebase/auth';
 import {
+  AiCheckBurstMark,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -14,7 +15,7 @@ import {
   SlidersHorizontal,
   Upload,
   X,
-} from 'lucide-react';
+} from './HandIcons';
 import {
   useCallback,
   useEffect,
@@ -65,6 +66,7 @@ import {
   InkHighlight,
   InkTick,
   InkUnderline,
+  LiveExaminerSentence,
   MessyNote,
 } from './HandMarks';
 
@@ -767,7 +769,7 @@ export function PaperWorkspaceView({
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
             {/* Primary PDF / Photo Upload Card + Instant Blank Sheets */}
-            <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 space-y-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="paper-card lg:col-span-7 rounded-2xl p-4 sm:p-6 space-y-5">
               {/* Upload Source Switcher: PDF | Scan / Upload Photos */}
               <div
                 role="tablist"
@@ -783,14 +785,20 @@ export function PaperWorkspaceView({
                     setUploadTab('pdf');
                     setWorkspaceError(null);
                   }}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 font-hand text-[16px] font-bold leading-none tracking-wide transition-all whitespace-nowrap ${
                     uploadTab === 'pdf'
                       ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Upload PDF</span>
+                  <span>
+                    {uploadTab === 'pdf' ? (
+                      <InkUnderline tone="red">Upload PDF</InkUnderline>
+                    ) : (
+                      'Upload PDF'
+                    )}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -801,14 +809,20 @@ export function PaperWorkspaceView({
                     setUploadTab('photo');
                     setWorkspaceError(null);
                   }}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 font-hand text-[16px] font-bold leading-none tracking-wide transition-all whitespace-nowrap ${
                     uploadTab === 'photo'
                       ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Scan / Upload Photos</span>
+                  <span>
+                    {uploadTab === 'photo' ? (
+                      <InkUnderline tone="amber">Scan / Upload Photos</InkUnderline>
+                    ) : (
+                      'Scan / Upload Photos'
+                    )}
+                  </span>
                 </button>
               </div>
 
@@ -989,10 +1003,10 @@ export function PaperWorkspaceView({
             </div>
 
             {/* Right: Open an Existing Paper from Library */}
-            <div className="lg:col-span-5 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-6 space-y-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="flex items-center justify-between gap-2">
+            <div className="paper-card lg:col-span-5 rounded-2xl p-4 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-dashed border-slate-200 pb-3">
                 <h2 className="font-display text-sm font-semibold text-slate-900">
-                  Open from Library
+                  Open from <InkUnderline tone="green">Library</InkUnderline>
                 </h2>
                 <span className="font-mono text-xs tabular-nums text-slate-500">
                   {papers.length} available
@@ -1050,7 +1064,7 @@ export function PaperWorkspaceView({
       ) : (
         /* VIEW 2: Active Paper — Hub (Two Cards) | Read & Write | AI Check */
         <>
-          <div className="rounded-2xl border border-slate-200/90 bg-white px-4 py-3 sm:px-5 sm:py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="paper-card rounded-2xl border-l-[4px] !border-l-[#dc2626] dark:!border-l-[#ff5a5f] px-4 py-3 sm:px-5 sm:py-3.5">
             <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
               {/* Left: Optional back to Modes (when inside AI Check) + Title + Quiet Metadata */}
               <div className="min-w-0 flex-1">
@@ -1130,7 +1144,7 @@ export function PaperWorkspaceView({
                 <div
                   role="tablist"
                   aria-label="Paper workspace mode"
-                  className="studio-toolbar-track grid grid-cols-2 w-full xl:inline-flex xl:w-auto items-center gap-1 rounded-xl bg-slate-100 p-1 ring-1 ring-inset ring-slate-200/70 shrink-0"
+                  className="studio-toolbar-track grid grid-cols-2 w-full xl:inline-flex xl:w-auto items-center gap-1 rounded-xl border border-dashed border-slate-300/90 bg-slate-100/90 p-1 shrink-0"
                 >
                   <button
                     type="button"
@@ -1138,9 +1152,9 @@ export function PaperWorkspaceView({
                     aria-selected={false}
                     disabled={preparingMode}
                     onClick={() => void handleSwitchMode('solve')}
-                    className="inline-flex min-h-[38px] xl:min-h-[32px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[38px] xl:min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 font-hand text-[16px] font-bold leading-none tracking-wide text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all whitespace-nowrap shrink-0"
                   >
-                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    <BookOpen className="h-3.5 w-3.5 text-[#d97706] dark:text-[#facc15] shrink-0" aria-hidden="true" />
                     <span>Read &amp; Write</span>
                   </button>
 
@@ -1150,10 +1164,13 @@ export function PaperWorkspaceView({
                     aria-selected={true}
                     disabled={preparingMode}
                     onClick={() => void handleSwitchMode('check')}
-                    className="inline-flex min-h-[38px] xl:min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-blue-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)] transition-all whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[38px] xl:min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-slate-200/80 bg-white px-3.5 py-1.5 font-hand text-[16px] font-bold leading-none tracking-wide text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)] transition-all whitespace-nowrap shrink-0"
                   >
-                    <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>AI Check</span>
+                    <ClipboardCheck className="h-3.5 w-3.5 text-[#dc2626] dark:text-[#ff5a5f] shrink-0" aria-hidden="true" />
+                    <span>
+                      <InkUnderline tone="red">AI Check</InkUnderline>
+                    </span>
+                    <InkTick size={13} className="shrink-0" />
                   </button>
                 </div>
               )}
@@ -1165,9 +1182,9 @@ export function PaperWorkspaceView({
                     type="button"
                     onClick={() => onReportPaper(activePaper)}
                     aria-label={`Report or request takedown for ${activePaper.title}`}
-                    className="inline-flex min-h-[36px] xl:min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-red-50 hover:border-red-200 hover:text-red-700 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[36px] xl:min-h-[34px] items-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-white px-3 py-1.5 font-hand text-[16px] font-bold leading-none tracking-wide text-slate-700 hover:bg-red-50 hover:border-red-300 hover:text-red-700 transition-colors whitespace-nowrap shrink-0"
                   >
-                    <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Flag className="h-3.5 w-3.5 text-[#dc2626] dark:text-[#ff5a5f] shrink-0" aria-hidden="true" />
                     <span>Report</span>
                   </button>
                 )}
@@ -1180,9 +1197,9 @@ export function PaperWorkspaceView({
                     }
                     setShowPicker(true);
                   }}
-                  className="inline-flex min-h-[36px] xl:min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[36px] xl:min-h-[34px] items-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-white px-3 py-1.5 font-hand text-[16px] font-bold leading-none tracking-wide text-slate-800 hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  <FolderOpen className="h-3.5 w-3.5 text-[#d97706] dark:text-[#facc15] shrink-0" aria-hidden="true" />
                   <span>Open / New PDF</span>
                 </button>
 
@@ -1191,23 +1208,23 @@ export function PaperWorkspaceView({
                     type="button"
                     disabled={savingToLibrary}
                     onClick={() => void persistPaperToLibrary()}
-                    className="inline-flex min-h-[36px] xl:min-h-[34px] items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[36px] xl:min-h-[34px] items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 font-hand text-[16px] font-bold leading-none tracking-wide text-white shadow-xs hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     {savingToLibrary ? (
                       <Loader2
-                        className="h-3.5 w-3.5 animate-spin"
+                        className="h-3.5 w-3.5 animate-spin shrink-0"
                         aria-hidden="true"
                       />
                     ) : (
-                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     )}
                     <span>
                       {savingToLibrary ? 'Saving...' : 'Save to Library'}
                     </span>
                   </button>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-emerald-700 whitespace-nowrap shrink-0">
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 px-2 py-1 font-hand text-[16px] font-bold leading-none text-[#059669] dark:text-[#4ade80] whitespace-nowrap shrink-0">
+                    <InkTick size={15} className="shrink-0" />
                     <span>In Library</span>
                   </span>
                 )}
@@ -1402,7 +1419,7 @@ export function PaperWorkspaceView({
           )}
 
           {preparingMode ? (
-            <div className="flex min-h-[420px] flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-8 text-center">
+            <div className="paper-card flex min-h-[420px] flex-col items-center justify-center rounded-2xl p-8 text-center">
               <Loader2
                 className="h-7 w-7 animate-spin text-blue-800"
                 aria-hidden="true"
@@ -1432,12 +1449,12 @@ export function PaperWorkspaceView({
                   type="button"
                   data-testid="studio-mode-readwrite"
                   onClick={() => void handleSwitchMode('solve')}
-                  className="group relative flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-7 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:-translate-y-0.5 hover:border-slate-400 hover:shadow-[0_14px_32px_-16px_rgba(15,23,42,0.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
+                  className="paper-card paper-card-hover group relative flex flex-col justify-between rounded-2xl p-7 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
                 >
                   <MessyNote
                     tone="ink"
                     rotate={4}
-                    className="absolute -top-3.5 right-5 bg-white dark:bg-[#0a0a0a] px-2 text-2xl"
+                    className="absolute -top-3.5 right-5 bg-[#fffdf8] dark:bg-[#0c0c0c] px-2 text-2xl"
                   >
                     full scroll!
                   </MessyNote>
@@ -1471,26 +1488,22 @@ export function PaperWorkspaceView({
                   type="button"
                   data-testid="studio-mode-aicheck"
                   onClick={() => void handleSwitchMode('check')}
-                  className="group relative flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-7 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-150 hover:-translate-y-0.5 hover:border-emerald-700/60 hover:shadow-[0_14px_32px_-16px_rgba(5,150,105,0.2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                  className="paper-card paper-card-hover group relative flex flex-col justify-between rounded-2xl p-7 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
                 >
-                  <span className="absolute -top-3.5 right-5 inline-flex items-center gap-1 bg-white dark:bg-[#0a0a0a] px-2">
+                  <span className="absolute -top-3.5 right-5 inline-flex items-center gap-1 bg-[#fffdf8] dark:bg-[#0c0c0c] px-2">
                     <InkTick size={16} />
                     <MessyNote tone="red" rotate={-3} className="text-2xl">
                       red ink marks!
                     </MessyNote>
                   </span>
                   <div>
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800 ring-1 ring-emerald-100">
-                      <ClipboardCheck className="h-6 w-6" aria-hidden="true" />
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-dashed border-red-300/90 bg-red-50 text-[#dc2626] dark:border-[#ff5a5f]/50 dark:text-[#ff5a5f] transition-transform duration-200 group-hover:rotate-12">
+                      <AiCheckBurstMark className="h-7 w-7" aria-hidden="true" />
                     </div>
                     <h3 className="mt-5 font-display text-xl font-bold tracking-tight text-slate-900">
                       <InkUnderline tone="red" double>AI Check</InkUnderline>
                     </h3>
-                    <p className="mt-2.5 text-sm leading-relaxed text-slate-600">
-                      Grade your answers against official mark schemes with
-                      red-ink annotations, question-by-question marks, and
-                      examiner feedback.
-                    </p>
+                    <LiveExaminerSentence />
                   </div>
 
                   <div className="mt-7 flex items-center justify-between border-t border-slate-100 pt-4 text-xs">

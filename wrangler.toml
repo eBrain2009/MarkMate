@@ -12,24 +12,23 @@ run_worker_first = ["/api/*"]
 # Set private credentials as encrypted Worker secrets instead of plaintext vars:
 #   npx wrangler secret put DODO_PAYMENTS_API_KEY
 #   npx wrangler secret put DODO_PAYMENTS_WEBHOOK_KEY
-#   npx wrangler secret put NVIDIA_NIM_API_KEY
 #   npx wrangler secret put OPENROUTER_API_KEY
-#   npx wrangler secret put TAVILY_API_KEY
+#   npx wrangler secret put DEEPSEEK_API_KEY
+#   npx wrangler secret put FIREBASE_WEB_API_KEY
 [vars]
 DODO_PAYMENTS_ENV = "test_mode"
 DODO_PRO_PRODUCT_ID = "pdt_0NufY0OdjjMwI2bI33cpr"
-NVIDIA_NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
-NVIDIA_NIM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-NVIDIA_NIM_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+OPENROUTER_MODEL = "openrouter/free"
 
-# Optional Cloudflare D1 (SQLite) + R2 (Object Storage) to replace Firestore read/write limits.
-# Setup commands:
+# Cloudflare D1 (SQLite) + R2 (Object Storage) replace ALL Firestore data/images.
+# Firebase is used ONLY for user authentication (Google Sign-In / email verification).
+#
+# Quick setup:
 #   npx wrangler d1 create markmate-db
 #   npx wrangler r2 bucket create markmate-papers
 #   npx wrangler d1 execute markmate-db --remote --file=migrations/0001_cloudflare_d1.sql
 #
-# Then uncomment the bindings below and paste your database_id:
+# Then uncomment the bindings below and paste your real database_id:
 # [[d1_databases]]
 # binding = "DB"
 # database_name = "markmate-db"
@@ -38,4 +37,3 @@ OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 # [[r2_buckets]]
 # binding = "PAPERS_BUCKET"
 # bucket_name = "markmate-papers"
-

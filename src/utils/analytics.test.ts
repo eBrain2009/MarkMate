@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CheckLedgerEntry, PastPaper } from '../types.ts';
 import {
+  buildMistakeLog,
   buildUnifiedCheckHistory,
+  classifyMistakeTopic,
   computeDeductionHotspots,
   computeOverviewMetrics,
   computeSubjectBoardBreakdown,
   exportHistoryCsv,
+  exportMistakeLogCsv,
   filterHistoryRecords,
   generateSmartStudyRecommendations,
+  summarizeWeakTopics,
 } from './analytics.ts';
 
 function makeSamplePaper(overrides: Partial<PastPaper> = {}): PastPaper {
@@ -332,4 +336,92 @@ test('exportHistoryCsv formats headers and escapes commas safely', () => {
   assert.equal(lines.length, 2);
   assert.match(lines[0], /^Checked Date,Paper Title,Board/);
   assert.match(lines[1], /"Physics, Mechanics",Edexcel,Physics,WPH11\/01,3,6,8,75%,2/);
+});
+
+test('classifyMistakeTopic, buildMistakeLog, summarizeWeakTopics, and exportMistakeLogCsv group dropped marks accurately', () => {
+  assert.equal(classifyMistakeTopic('Missing unit (m/s²)'), 'Units & Rounding');
+  assert.equal(classifyMistakeTopic('Sign slip differentiating -4x'), 'Sign & Algebra');
+  assert.equal(classifyMistakeTopic('Wrong asymptote on curve sketch'), 'Graph & Coordinates');
+  assert.equal(classifyMistakeTopic('Missing formula substitution M0'), 'Method & Setup');
+  assert.equal(classifyMistakeTopic('Define endothermic accurately'), 'Concept & Terms');
+
+  const p1 = makeSamplePaper({
+    id: 'm1',
+    pages: [
+      {
+        pageNumber: 2,
+        originalImageUrl: 'data:image/png;base64,AAAA',
+        annotations: [
+          {
+            id: 's1',
+            kind: 'strike',
+            markCode: 'A0',
+            label: 'Sign slip differentiating -4x',
+            anchorText: '2x + 4',
+            correction: '2x - 4',
+            x: 240,
+            y: 300,
+            tone: 'deducted',
+          },
+          {
+            id: 's2',
+            kind: 'strike',
+            markCode: 'U0',
+            label: 'Missing unit for acceleration',
+            anchorText: '4.2',
+            correction: '4.2 m/s²',
+            x: 280,
+            y: 500,
+            tone: 'deducted',
+          },
+        ],
+        criteria: [],
+        lastCheckedAt: '2026-12-20T10:00:00.000Z',
+      },
+      {
+        pageNumber: 3,
+        originalImageUrl: 'data:image/png;base64,AAAA',
+        annotations: [],
+        criteria: [
+          {
+            question: 'Q2(b)',
+            awardedMarks: 1,
+            maxMarks: 3,
+            schemePoints: ['Show gradient at vertex'],
+            examinerNote: 'Wrong vertex coordinates on sketch graph.',
+          },
+        ],
+        lastCheckedAt: '2026-12-21T10:00:00.000Z',
+      },
+    ],
+  });
+
+  const allEntries = buildMistakeLog({
+    papers: [p1],
+    currentUserId: 'uid_1',
+    scope: 'mine',
+  });
+  assert.equal(allEntries.length, 3);
+  assert.equal(allEntries[0].source, 'criterion');
+  assert.equal(allEntries[0].topic, 'Graph & Coordinates');
+  assert.equal(allEntries[0].lostMarks, 2);
+
+  const strikeEntries = buildMistakeLog({
+    papers: [p1],
+    currentUserId: 'uid_1',
+    scope: 'mine',
+    topic: 'Sign & Algebra',
+  });
+  assert.equal(strikeEntries.length, 1);
+  assert.equal(strikeEntries[0].wrongSnippet, '2x + 4');
+  assert.equal(strikeEntries[0].correction, '2x - 4');
+
+  const summary = summarizeWeakTopics(allEntries);
+  assert.equal(summary[0].topic, 'Graph & Coordinates');
+  assert.equal(summary[0].lostMarks, 2);
+  assert.equal(summary[0].percentageOfTotal, 50);
+
+  const csv = exportMistakeLogCsv(allEntries);
+  assert.match(csv, /^Checked Date,Topic,Paper Code/);
+  assert.match(csv, /2x \+ 4,2x - 4/);
 });

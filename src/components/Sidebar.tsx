@@ -7,12 +7,11 @@ import {
   LogOut,
   PenTool,
   UserRound,
-} from 'lucide-react';
+} from './HandIcons';
 import type { SubscriptionState } from '../types';
 import type { ThemeMode } from '../utils/theme';
 import {
-  formatUsd,
-  getPageCostUsd,
+  formatCycleExpiryDate,
   getRemainingChecks,
   getUsagePercent,
   isPaidPlan,
@@ -65,9 +64,10 @@ export function Sidebar({
   const remaining = getRemainingChecks(subscription);
   const usagePct = getUsagePercent(subscription);
   const paidUser = isPaidPlan(subscription);
-  const isAtCap = paidUser && remaining === 0;
+  const isAtCap = remaining === 0;
+  const expiryLabel = formatCycleExpiryDate(subscription.billingCycleEnd);
   const userLabel =
-    user?.displayName || user?.email?.split('@')[0] || 'Guest Preview';
+    user?.displayName || user?.email?.split('@')[0] || 'Guest';
 
   function handleNavClick(tab: WorkspaceTab) {
     if (tab === 'profile') {
@@ -82,7 +82,7 @@ export function Sidebar({
       {/* Desktop Sidebar */}
       <aside
         aria-label="Workspace navigation"
-        className="hidden lg:flex lg:sticky lg:top-9 lg:h-[calc(100dvh-2.25rem)] lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between lg:overflow-y-auto subtle-scrollbar border-r border-slate-200/90 bg-white"
+        className="paper-sidebar hidden lg:flex lg:sticky lg:top-0 lg:h-dvh lg:w-[248px] lg:shrink-0 lg:flex-col lg:justify-between lg:overflow-y-auto subtle-scrollbar"
       >
         <div className="px-4 py-5">
           <button
@@ -106,10 +106,10 @@ export function Sidebar({
                   type="button"
                   onClick={() => handleNavClick(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-800 ${
+                  className={`flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-800 ${
                     isActive
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'paper-btn-ink font-semibold'
+                      : 'text-slate-700 border border-transparent hover:bg-slate-100/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/5'
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -134,47 +134,37 @@ export function Sidebar({
             </div>
 
             <div className="mt-3 flex items-baseline justify-between text-xs text-slate-600">
-              <span>{paidUser ? 'Stable credit' : 'Preview mode'}</span>
+              <span>Credits left</span>
               <span className="font-mono font-semibold tabular-nums text-slate-900">
-                {paidUser
-                  ? formatUsd(getPageCostUsd(remaining))
-                  : 'Free'}
+                {remaining.toLocaleString()} / {subscription.checksLimit.toLocaleString()}
               </span>
             </div>
 
-            {paidUser ? (
+            <div
+              className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100"
+              role="progressbar"
+              aria-valuenow={subscription.checksUsed}
+              aria-valuemin={0}
+              aria-valuemax={subscription.checksLimit}
+              aria-label="Monthly credits used"
+            >
               <div
-                className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100"
-                role="progressbar"
-                aria-valuenow={subscription.checksUsed}
-                aria-valuemin={0}
-                aria-valuemax={subscription.checksLimit}
-                aria-label="Monthly Stable pages used"
-              >
-                <div
-                  className={`h-full transition-transform duration-200 ${
-                    isAtCap ? 'bg-red-600' : 'bg-blue-800'
-                  }`}
-                  style={{ width: `${usagePct}%` }}
-                />
-              </div>
-            ) : (
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                Stable costs $0.02/page (paid)
-              </p>
-            )}
+                className={`h-full transition-transform duration-200 ${
+                  isAtCap ? 'bg-red-600' : 'bg-blue-800'
+                }`}
+                style={{ width: `${usagePct}%` }}
+              />
+            </div>
 
-            <div className="mt-2.5 flex items-center justify-between text-xs">
+            <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
               <span
                 className={
                   isAtCap ? 'font-medium text-red-700' : 'text-slate-500'
                 }
               >
-                {paidUser
-                  ? isAtCap
-                    ? 'Limit reached'
-                    : `${remaining} pages left`
-                  : 'Free for all users'}
+                {isAtCap
+                  ? 'No credits left'
+                  : `Resets ${expiryLabel}`}
               </span>
               <button
                 type="button"
@@ -184,6 +174,9 @@ export function Sidebar({
                 {paidUser ? 'Manage plan' : 'Upgrade'}
               </button>
             </div>
+            <p className="mt-1 text-[10px] text-slate-400">
+              1 credit = 1 page · expires monthly
+            </p>
           </div>
 
           <div className="border-t border-slate-100 pt-3.5 flex items-center justify-between gap-2">
@@ -237,7 +230,7 @@ export function Sidebar({
       </aside>
 
       {/* Mobile Compact Sticky Top App Bar (48px) */}
-      <header className="lg:hidden sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 backdrop-blur-md px-4">
+      <header className="paper-topbar lg:hidden sticky top-0 z-30 flex h-12 items-center justify-between gap-3 px-4">
         <button
           type="button"
           onClick={() => onSelectTab('library')}
@@ -251,13 +244,9 @@ export function Sidebar({
             type="button"
             onClick={() => onSelectTab('billing')}
             className="rounded-md px-1.5 py-1 hover:bg-slate-100 text-slate-700"
-            aria-label={
-              paidUser
-                ? `${formatUsd(getPageCostUsd(remaining))} Stable credit remaining`
-                : 'Preview mode is free for all users'
-            }
+            aria-label={`${remaining.toLocaleString()} credits remaining (1 credit = 1 page)`}
           >
-            {paidUser ? formatUsd(getPageCostUsd(remaining)) : 'Free'}
+            {remaining.toLocaleString()} cr
           </button>
           <ThemeToggle
             theme={theme}
@@ -277,7 +266,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={onRequireAuth}
-              className="inline-flex min-h-[34px] items-center rounded-lg bg-slate-900 px-3 font-sans text-xs font-semibold text-white hover:bg-slate-800"
+              className="paper-btn-ink inline-flex min-h-[34px] items-center rounded-lg px-3 font-hand text-[16px] font-bold leading-none"
             >
               Sign in
             </button>
@@ -288,7 +277,7 @@ export function Sidebar({
       {/* Mobile Fixed Bottom Thumb-Zone Tab Bar (56px, total sticky height ~12% viewport) */}
       <nav
         aria-label="Mobile workspace tabs"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        className="paper-bottombar lg:hidden fixed bottom-0 left-0 right-0 z-40 pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid h-14 grid-cols-5 items-stretch px-1">
           {NAV_ITEMS.map((item) => {
@@ -311,16 +300,16 @@ export function Sidebar({
                 onClick={() => handleNavClick(item.id)}
                 aria-current={isActive ? 'page' : undefined}
                 aria-label={item.label}
-                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-[10px] leading-tight transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-[10px] leading-tight transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
                   isActive
-                    ? 'font-semibold text-blue-800'
-                    : 'font-medium text-slate-500 hover:text-slate-900'
+                    ? 'font-bold text-slate-950 dark:text-white'
+                    : 'font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                 }`}
               >
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-6 rounded-full bg-blue-800"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 h-[3px] w-7 rounded-full bg-[#dc2626] dark:bg-[#ff5a5f]"
                   />
                 )}
                 <Icon

@@ -1,4 +1,4 @@
-import { CheckCircle2, Flag, Loader2, Mail, X } from 'lucide-react';
+import { CheckCircle2, Flag, Loader2, Mail, X } from './HandIcons';
 import { useState, type FormEvent } from 'react';
 import type { PastPaper } from '../types';
 import { parseApiJsonResponse } from '../utils/apiResponse';
