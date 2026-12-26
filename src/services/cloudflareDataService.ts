@@ -1,5 +1,6 @@
 import type { User } from 'firebase/auth';
 import { auth } from '../firebase';
+import { getStoredReferral } from '../utils/referral';
 import type {
   ExamBoard,
   ExaminerAnnotation,
@@ -161,7 +162,11 @@ function mapApiPaperToPastPaper(
 
 export async function cfEnsureUserProfile(user: User): Promise<void> {
   if (!user.emailVerified) return;
-  await apiJson('/api/data/profile/ensure', { method: 'POST', body: {} });
+  const referredBy = getStoredReferral();
+  await apiJson('/api/data/profile/ensure', {
+    method: 'POST',
+    body: referredBy ? { referredBy } : {},
+  });
   emitTopic(`profile:${user.uid}`);
   emitTopic('subscription');
 }

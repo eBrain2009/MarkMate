@@ -6,6 +6,8 @@ export type AppRoute =
   | { kind: 'home' }
   | { kind: 'auth'; mode: 'signin' | 'signup' }
   | { kind: 'legal'; page: LegalPageId }
+  | { kind: 'papersIndex' }
+  | { kind: 'paperSeo'; board: string; slug: string }
   | {
       kind: 'workspace';
       tab: WorkspaceTab;
@@ -56,6 +58,20 @@ export function parseAppRoute(pathname: string): AppRoute {
   }
   if (path === '/refunds') {
     return { kind: 'legal', page: 'refunds' };
+  }
+  if (path === '/papers') {
+    return { kind: 'papersIndex' };
+  }
+  if (path.startsWith('/papers/')) {
+    const segments = path.slice('/papers/'.length).split('/').filter(Boolean);
+    if (segments.length >= 2) {
+      return {
+        kind: 'paperSeo',
+        board: safeDecodeSegment(segments[0]),
+        slug: safeDecodeSegment(segments[1]),
+      };
+    }
+    return { kind: 'papersIndex' };
   }
   if (path === '/library') {
     return { kind: 'workspace', tab: 'library' };
@@ -134,6 +150,12 @@ export function buildAppPath(
   }
   if (route.kind === 'legal') {
     return `/${route.page}`;
+  }
+  if (route.kind === 'papersIndex') {
+    return '/papers';
+  }
+  if (route.kind === 'paperSeo') {
+    return `/papers/${encodeURIComponent(route.board)}/${encodeURIComponent(route.slug)}`;
   }
   return buildWorkspacePath(route.tab, {
     paperId: route.paperId,

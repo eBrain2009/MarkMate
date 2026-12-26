@@ -13,6 +13,8 @@ import {
   Heart,
   Layers,
   LogIn,
+  Mail,
+  MailCheck,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -44,6 +46,7 @@ import type {
 import { renderExaminerAnnotatedImage } from '../utils/examinerCanvas';
 import {
   ApiGatewayHtmlError,
+  isFatalAuthOrConfigClientError,
   parseApiJsonResponse,
 } from '../utils/apiResponse';
 import {
@@ -58,7 +61,10 @@ import {
   createThumbnailFromImageUrl,
   rasterizeImageToAiJpegDataUrl,
 } from '../utils/pdfExtractor';
-import { isLocalDraftPaperId } from '../utils/papers';
+import {
+  buildModelKnowledgeFallbackScheme,
+  isLocalDraftPaperId,
+} from '../utils/papers';
 import { formatRelativeDate, getProfileInitials } from '../utils/profiles';
 import {
   canRunPaperCheck,
@@ -66,6 +72,12 @@ import {
   getRemainingChecks,
 } from '../utils/quota';
 import { AI_ACCURACY_DISCLAIMER } from '../utils/compliance';
+import {
+  buildMailtoFallbackUrl,
+  isValidRecipientEmail,
+} from '../utils/resultEmail';
+import { sendCheckedPaperResultEmail } from '../utils/sendPaperEmailClient';
+import { EmailResultModal } from './EmailResultModal';
 import { ExportPdfModal } from './ExportPdfModal';
 import { ExaminerCheckingOverlay } from './ExaminerCheckingOverlay';
 import {
@@ -208,6 +220,26 @@ export function StudioView({
     total: number;
   } | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [emailOnCheck, setEmailOnCheck] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('markmate_email_on_check_enabled') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [emailRecipient, setEmailRecipient] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('markmate_email_on_check_to') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [emailNotice, setEmailNotice] = useState<{
+    tone: 'success' | 'warning';
+    text: string;
+    showMailto?: boolean;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [renderingComposite, setRenderingComposite] = useState(false);
 
@@ -242,14 +274,21 @@ export function StudioView({
   useEffect(() => {
     setSelectedPageNum(1);
     setErrorMsg(null);
+    setEmailNotice(null);
     setCommentError(null);
     setFocusExpanded(false);
     setInspectorTab('breakdown');
   }, [paper?.id]);
 
+  useEffect(() => {
+    if (!emailRecipient && user?.email) {
+      setEmailRecipient(user.email);
+    }
+  }, [user?.email, emailRecipient]);
+
   // Keyboard page navigation (ArrowLeft / ArrowRight) and Escape to exit Focus Mode
   useEffect(() => {
-    if (!paper || showExportModal) return;
+    if (!paper || showExportModal || showEmailModal) return;
     const pages = [...paper.pages].sort((a, b) => a.pageNumber - b.pageNumber);
     if (pages.length === 0) return;
 
@@ -286,7 +325,7 @@ export function StudioView({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [paper, selectedPageNum, focusExpanded, showExportModal]);
+  }, [paper, selectedPageNum, focusExpanded, showExportModal, showEmailModal]);
 
   // Scroll only the horizontal thumbnail strip (never jump the main window)
   useEffect(() => {
@@ -447,9 +486,83 @@ export function StudioView({
     });
   }
 
+  function updateEmailOnCheck(enabled: boolean) {
+    setEmailOnCheck(enabled);
+    if (enabled && !emailRecipient && user?.email) {
+      setEmailRecipient(user.email);
+    }
+    try {
+      window.localStorage.setItem('markmate_email_on_check_enabled', enabled ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function updateEmailRecipient(nextEmail: string) {
+    setEmailRecipient(nextEmail);
+    try {
+      window.localStorage.setItem('markmate_email_on_check_to', nextEmail.trim());
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  async function maybeSendAutoEmail(
+    savedPaper: PastPaper,
+    scope: 'all' | 'current',
+    pageNumber: number
+  ) {
+    if (!emailOnCheck || !user || !user.emailVerified) return;
+    const targetEmail = (emailRecipient || user.email || '').trim();
+    if (!isValidRecipientEmail(targetEmail)) {
+      setEmailNotice({
+        tone: 'warning',
+        text: 'Paper checked and saved. Enter a valid student email address to send results.',
+      });
+      return;
+    }
+
+    setCheckProgress({
+      stage: `Emailing checked paper to ${targetEmail}...`,
+      current: scope === 'all' ? savedPaper.pages.length : 1,
+      total: scope === 'all' ? savedPaper.pages.length : 1,
+    });
+
+    const outcome = await sendCheckedPaperResultEmail({
+      user,
+      paper: savedPaper,
+      recipientEmail: targetEmail,
+      studentName: currentProfile?.displayName || user.displayName || undefined,
+      comments,
+      includePdfAttachment: true,
+      scope,
+      currentPageNumber: pageNumber,
+    });
+
+    if (outcome.ok) {
+      setEmailNotice({
+        tone: 'success',
+        text: outcome.attachedPdf
+          ? `Emailed annotated PDF & score report to ${outcome.to}.`
+          : outcome.pdfSkippedTooLarge
+            ? `Emailed score report to ${outcome.to} (PDF exceeded 8 MB attachment limit).`
+            : `Emailed score report to ${outcome.to}.`,
+      });
+    } else {
+      setEmailNotice({
+        tone: 'warning',
+        text:
+          outcome.error ||
+          'Paper checked and saved, but email delivery failed. You can open it in your mail app.',
+        showMailto: true,
+      });
+    }
+  }
+
   async function handleRunFullPaperCheck() {
     if (!paper || sortedPages.length === 0) return;
     setErrorMsg(null);
+    setEmailNotice(null);
 
     if (!user || !user.emailVerified) {
       onRequireAuth();
@@ -508,34 +621,63 @@ export function StudioView({
           .map((p) => rasterizeImageToAiJpegDataUrl(p.originalImageUrl, 860))
       );
 
-      const schemeRes = await fetch('/api/examiner/mark-scheme', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          paper: paperMeta,
-          sampleImages,
-          focusNote: focusNote.trim() || undefined,
-        }),
-      });
+      let markSchemeSummary = '';
+      let markSchemeSources: MarkingSchemeSource[] = [];
+      let usedModelKnowledgeFallback = false;
 
-      const schemePayload = await parseApiJsonResponse<{
-        markSchemeSummary?: string;
-        markSchemeSources?: MarkingSchemeSource[];
-        error?: string;
-      }>(schemeRes, 'Failed to generate AI marking scheme');
+      try {
+        const schemeRes = await fetch('/api/examiner/mark-scheme', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            paper: paperMeta,
+            sampleImages,
+            focusNote: focusNote.trim() || undefined,
+          }),
+        });
 
-      if (!schemePayload.markSchemeSummary) {
-        throw new Error(
-          schemePayload.error ?? 'Failed to generate AI marking scheme.'
+        const schemePayload = await parseApiJsonResponse<{
+          markSchemeSummary?: string;
+          markSchemeSources?: MarkingSchemeSource[];
+          groundingMode?: 'web' | 'model-knowledge';
+          error?: string;
+        }>(schemeRes, 'Failed to generate AI marking scheme');
+
+        if (!schemePayload.markSchemeSummary) {
+          throw new Error(
+            schemePayload.error ?? 'Failed to generate AI marking scheme.'
+          );
+        }
+
+        markSchemeSummary = schemePayload.markSchemeSummary;
+        markSchemeSources = schemePayload.markSchemeSources ?? [];
+        usedModelKnowledgeFallback =
+          schemePayload.groundingMode === 'model-knowledge' &&
+          markSchemeSources.length === 0;
+      } catch (schemeErr) {
+        if (isFatalAuthOrConfigClientError(schemeErr)) {
+          throw schemeErr;
+        }
+        markSchemeSummary = buildModelKnowledgeFallbackScheme(
+          targetPaper,
+          focusNote
         );
+        markSchemeSources = [];
+        usedModelKnowledgeFallback = true;
       }
 
-      const markSchemeSummary = schemePayload.markSchemeSummary;
-      const markSchemeSources = schemePayload.markSchemeSources ?? [];
+      if (usedModelKnowledgeFallback) {
+        setCheckProgress({
+          stage:
+            'Web mark-scheme unavailable — continuing with built-in syllabus knowledge...',
+          current: 0,
+          total: targetSortedPages.length,
+        });
+      }
 
       const checkedPages: Array<{
         pageNumber: number;
@@ -714,6 +856,7 @@ export function StudioView({
 
       onPaperUpdated(savedPaper);
       setViewMode('annotated');
+      await maybeSendAutoEmail(savedPaper, 'all', currentPage.pageNumber);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -729,6 +872,7 @@ export function StudioView({
   async function handleRunExaminerCheck() {
     if (!paper || !currentPage) return;
     setErrorMsg(null);
+    setEmailNotice(null);
 
     if (!user || !user.emailVerified) {
       onRequireAuth();
@@ -867,6 +1011,7 @@ export function StudioView({
 
       onPaperUpdated(savedPaper);
       setViewMode('annotated');
+      await maybeSendAutoEmail(savedPaper, 'current', targetPage.pageNumber);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -1192,6 +1337,20 @@ export function StudioView({
             )}
             <span>{focusExpanded ? 'Exit Focus' : 'Focus'}</span>
           </button>
+
+          {paperTotals.checkedPages > 0 && (
+            <button
+              type="button"
+              disabled={checking}
+              onClick={() => setShowEmailModal(true)}
+              data-testid="email-result-toolbar-btn"
+              title="Email checked paper to student"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-300 bg-blue-50/70 px-2.5 font-hand text-[15px] font-bold leading-none text-blue-900 hover:bg-blue-100/80 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Email</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1622,6 +1781,84 @@ export function StudioView({
               </div>
             </div>
 
+            {user && user.emailVerified && (
+              <div className="rounded-lg border border-dashed border-slate-300/90 bg-white/75 px-3 py-2.5 space-y-2">
+                <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={emailOnCheck}
+                    disabled={checking}
+                    onChange={(e) => updateEmailOnCheck(e.target.checked)}
+                    data-testid="email-on-check-toggle"
+                    className="h-4 w-4 rounded border-slate-300 text-blue-800 focus:ring-blue-800"
+                  />
+                  <span className="inline-flex items-center gap-1.5 font-hand text-[16px] font-bold leading-none text-slate-900">
+                    <Mail className="h-3.5 w-3.5 text-blue-800" aria-hidden="true" />
+                    <span>Email checked paper to student</span>
+                  </span>
+                </label>
+
+                {emailOnCheck && (
+                  <div className="space-y-1">
+                    <label htmlFor="auto-email-recipient-input" className="sr-only">
+                      Student email address for checked paper
+                    </label>
+                    <input
+                      id="auto-email-recipient-input"
+                      type="email"
+                      value={emailRecipient}
+                      disabled={checking}
+                      onChange={(e) => updateEmailRecipient(e.target.value)}
+                      placeholder={user.email || 'student@school.edu'}
+                      autoComplete="email"
+                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-base sm:text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-800 focus:outline-none disabled:opacity-50"
+                    />
+                    <p className="text-[10px] text-slate-500 leading-snug">
+                      Sends the score summary and annotated PDF automatically when checking finishes.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {emailNotice && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`rounded-lg border px-3.5 py-2.5 text-xs space-y-1.5 ${
+                  emailNotice.tone === 'success'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                    : 'border-amber-200 bg-amber-50 text-amber-950'
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  <MailCheck
+                    className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                      emailNotice.tone === 'success'
+                        ? 'text-emerald-700'
+                        : 'text-amber-700'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="leading-snug">{emailNotice.text}</span>
+                </div>
+                {emailNotice.showMailto && (
+                  <a
+                    href={buildMailtoFallbackUrl({
+                      recipientEmail: emailRecipient || user?.email || '',
+                      paper,
+                      studentName:
+                        currentProfile?.displayName || user?.displayName || undefined,
+                    })}
+                    className="inline-flex items-center gap-1 font-semibold text-amber-900 underline"
+                  >
+                    <Mail className="h-3 w-3" aria-hidden="true" />
+                    <span>Open in Mail App instead</span>
+                  </a>
+                )}
+              </div>
+            )}
+
             {errorMsg && (
               <div
                 role="alert"
@@ -1731,16 +1968,28 @@ export function StudioView({
                     )}
 
                     {paperTotals.checkedPages > 0 && (
-                      <button
-                        type="button"
-                        disabled={checking}
-                        onClick={() => setShowExportModal(true)}
-                        data-testid="card-export-pdf-btn"
-                        className="inline-flex items-center gap-1.5 font-hand text-[17px] font-bold leading-none text-slate-900 hover:text-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                      >
-                        <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Export Annotated PDF</span>
-                      </button>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <button
+                          type="button"
+                          disabled={checking}
+                          onClick={() => setShowEmailModal(true)}
+                          data-testid="card-email-result-btn"
+                          className="inline-flex items-center gap-1 font-hand text-[16px] font-bold leading-none text-blue-800 hover:text-blue-950 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Email Result</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={checking}
+                          onClick={() => setShowExportModal(true)}
+                          data-testid="card-export-pdf-btn"
+                          className="inline-flex items-center gap-1.5 font-hand text-[17px] font-bold leading-none text-slate-900 hover:text-blue-800 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Export Annotated PDF</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                   {user && user.emailVerified && sortedPages.length > 1 && (
@@ -2373,6 +2622,26 @@ export function StudioView({
         defaultStudentName={currentProfile?.displayName || user?.displayName || ''}
         currentPageNumber={currentPage.pageNumber}
         onClose={() => setShowExportModal(false)}
+      />
+      <EmailResultModal
+        open={showEmailModal}
+        user={user}
+        paper={paper}
+        comments={comments}
+        defaultRecipientEmail={emailRecipient || user?.email || ''}
+        defaultStudentName={currentProfile?.displayName || user?.displayName || ''}
+        currentPageNumber={currentPage.pageNumber}
+        onClose={() => setShowEmailModal(false)}
+        onRequireAuth={onRequireAuth}
+        onEmailSent={(to, attachedPdf) => {
+          updateEmailRecipient(to);
+          setEmailNotice({
+            tone: 'success',
+            text: attachedPdf
+              ? `Emailed annotated PDF & score report to ${to}.`
+              : `Emailed score report to ${to}.`,
+          });
+        }}
       />
     </section>
   );

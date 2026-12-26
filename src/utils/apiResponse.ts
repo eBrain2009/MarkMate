@@ -96,3 +96,26 @@ export async function parseApiJsonResponse<T>(
 
   return parsed as T;
 }
+
+export function isFatalAuthOrConfigClientError(err: unknown): boolean {
+  const status =
+    err instanceof ApiGatewayHtmlError
+      ? err.status
+      : typeof (err as { status?: unknown })?.status === 'number'
+        ? (err as { status: number }).status
+        : 0;
+  if (status === 401 || status === 403 || status === 405) {
+    return true;
+  }
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  return (
+    msg.includes('openrouter_api_key') ||
+    msg.includes('401') ||
+    msg.includes('unauthorized') ||
+    msg.includes('sign in') ||
+    msg.includes('firebase session') ||
+    msg.includes('not configured') ||
+    msg.includes('authentication failed')
+  );
+}
+

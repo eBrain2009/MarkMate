@@ -333,7 +333,7 @@ export async function searchDeepSeekWeb(params: {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 6000);
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 3500);
   try {
     const res = await fetch(DEEPSEEK_SEARCH_API_URL, {
       method: 'POST',
@@ -369,7 +369,7 @@ export function buildExamSearchQueries(
 async function fetchTextWithTimeout(
   url: string,
   headers: Record<string, string>,
-  timeoutMs = 4500
+  timeoutMs = 2500
 ): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

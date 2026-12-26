@@ -6,7 +6,7 @@ compatibility_date = "2026-01-01"
 directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/papers", "/papers/*", "/sitemap.xml", "/robots.txt"]
 
 # Non-secret configuration synced for Cloudflare Worker deployments.
 # Set private credentials as encrypted Worker secrets instead of plaintext vars:
@@ -15,6 +15,8 @@ run_worker_first = ["/api/*"]
 #   npx wrangler secret put OPENROUTER_API_KEY
 #   npx wrangler secret put DEEPSEEK_API_KEY
 #   npx wrangler secret put FIREBASE_WEB_API_KEY
+#   npx wrangler secret put RESEND_API_KEY
+#   npx wrangler secret put EMAIL_FROM
 [vars]
 DODO_PAYMENTS_ENV = "test_mode"
 DODO_PRO_PRODUCT_ID = "pdt_0NufY0OdjjMwI2bI33cpr"

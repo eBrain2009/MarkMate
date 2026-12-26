@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildMarkSchemeQuery,
+  buildModelKnowledgeFallbackScheme,
   filterPastPapers,
   inferPaperMetadataFromFilename,
   isLocalDraftPaperId,
@@ -9,6 +10,10 @@ import {
   sanitizeAnnotations,
   summarizePageScore,
 } from './papers.ts';
+import {
+  ApiGatewayHtmlError,
+  isFatalAuthOrConfigClientError,
+} from './apiResponse.ts';
 import type { PastPaper } from '../types.ts';
 
 const SAMPLE_PAPERS: PastPaper[] = [
@@ -151,6 +156,36 @@ test('buildMarkSchemeQuery constructs board-specific mark scheme query', () => {
   assert.match(q, /Cambridge CAIE/);
   assert.match(q, /9709\/32/);
   assert.match(q, /mark scheme/i);
+});
+
+test('buildModelKnowledgeFallbackScheme generates self-knowledge rubric with optional focus note', () => {
+  const scheme = buildModelKnowledgeFallbackScheme(
+    SAMPLE_PAPERS[0],
+    'Check integration limits strictly'
+  );
+  assert.match(scheme, /Cambridge CAIE/);
+  assert.match(scheme, /9709\/32/);
+  assert.match(scheme, /M1\/M2/);
+  assert.match(scheme, /Check integration limits strictly/);
+});
+
+test('isFatalAuthOrConfigClientError distinguishes auth/key failures from recoverable web/upstream errors', () => {
+  assert.equal(
+    isFatalAuthOrConfigClientError(new ApiGatewayHtmlError(401, 'Expired session')),
+    true
+  );
+  assert.equal(
+    isFatalAuthOrConfigClientError(new Error('OPENROUTER_API_KEY is missing.')),
+    true
+  );
+  assert.equal(
+    isFatalAuthOrConfigClientError(new ApiGatewayHtmlError(503, 'Gateway timeout')),
+    false
+  );
+  assert.equal(
+    isFatalAuthOrConfigClientError(new Error('Failed to generate AI marking scheme')),
+    false
+  );
 });
 
 test('isLocalDraftPaperId identifies unsaved workspace drafts', () => {

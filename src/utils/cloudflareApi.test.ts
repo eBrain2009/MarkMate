@@ -549,3 +549,500 @@ test('Cloudflare edge /api/examiner/check-batch falls back to plain JSON complet
     globalThis.fetch = originalFetch;
   }
 });
+
+test('Cloudflare edge immediately drops web plugin on non-402 error (503) and continues using own syllabus knowledge', async () => {
+  const originalFetch = globalThis.fetch;
+  let webPluginCalls = 0;
+  let capturedPrompt = '';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_123',
+              email: 'student@example.com',
+              emailVerified: true,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('bing.com') || url.includes('wikipedia.org')) {
+      throw new Error('Network unreachable');
+    }
+    if (url.includes('openrouter.ai/api/v1/chat/completions')) {
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        plugins?: unknown[];
+        messages?: Array<{ content?: unknown }>;
+      };
+      if (Array.isArray(body.plugins) && body.plugins.length > 0) {
+        webPluginCalls += 1;
+        return new Response(
+          JSON.stringify({ error: { message: 'Web fetch upstream error' } }),
+          { status: 503 }
+        );
+      }
+      capturedPrompt = String(body.messages?.[0]?.content ?? '');
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: 'Syllabus-based M1 A1 B1 criteria from model knowledge.',
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const req = new Request(
+      'https://markmate.pages.dev/api/examiner/mark-scheme',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          paper: {
+            board: 'Cambridge CAIE',
+            subject: 'Physics',
+            paperCode: '9702/22',
+            session: 'May/June 2024',
+            level: 'A-Level',
+          },
+        }),
+      }
+    );
+    const res = await handleEdgeApiRequest(req, TEST_ENV, 'firebase-key');
+    assert.equal(res.status, 200);
+    assert.equal(webPluginCalls, 1);
+    assert.match(capturedPrompt, /Web search is unavailable/i);
+    const data = (await res.json()) as {
+      markSchemeSummary: string;
+      markSchemeSources: Array<{ title: string; uri: string }>;
+      groundingMode?: string;
+    };
+    assert.match(data.markSchemeSummary, /Syllabus-based M1 A1 B1/);
+    assert.equal(data.markSchemeSources.length, 0);
+    assert.equal(data.groundingMode, 'model-knowledge');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Cloudflare edge /api/examiner/mark-scheme falls back to built-in syllabus rubric when all web & scheme calls fail transiently', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_123',
+              email: 'student@example.com',
+              emailVerified: true,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('bing.com') || url.includes('wikipedia.org')) {
+      throw new Error('Offline');
+    }
+    if (url.includes('openrouter.ai/api/v1/chat/completions')) {
+      return new Response(
+        JSON.stringify({ error: { message: 'Temporary provider outage' } }),
+        { status: 400 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const req = new Request(
+      'https://markmate.pages.dev/api/examiner/mark-scheme',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          paper: {
+            board: 'Edexcel',
+            subject: 'Mathematics',
+            paperCode: '9MA0/01',
+            session: 'June 2024',
+            level: 'A-Level',
+          },
+          focusNote: 'Check integration constant',
+        }),
+      }
+    );
+    const res = await handleEdgeApiRequest(req, TEST_ENV, 'firebase-key');
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as {
+      markSchemeSummary: string;
+      markSchemeSources: Array<{ title: string; uri: string }>;
+      groundingMode?: string;
+    };
+    assert.match(data.markSchemeSummary, /AI Examiner self-knowledge rubric/);
+    assert.match(data.markSchemeSummary, /Check integration constant/);
+    assert.equal(data.markSchemeSources.length, 0);
+    assert.equal(data.groundingMode, 'model-knowledge');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Cloudflare edge GET /api/email/status reflects whether RESEND_API_KEY is configured', async () => {
+  const unconfiguredRes = await handleEdgeApiRequest(
+    new Request('https://markmate.pages.dev/api/email/status', { method: 'GET' }),
+    TEST_ENV,
+    'firebase-key'
+  );
+  assert.equal(unconfiguredRes.status, 200);
+  const unconfigured = (await unconfiguredRes.json()) as {
+    configured: boolean;
+    provider: string;
+  };
+  assert.equal(unconfigured.configured, false);
+  assert.equal(unconfigured.provider, 'none');
+
+  const configuredRes = await handleEdgeApiRequest(
+    new Request('https://markmate.pages.dev/api/email/status', { method: 'GET' }),
+    { ...TEST_ENV, RESEND_API_KEY: 're_test_123' },
+    'firebase-key'
+  );
+  assert.equal(configuredRes.status, 200);
+  const configured = (await configuredRes.json()) as {
+    configured: boolean;
+    provider: string;
+  };
+  assert.equal(configured.configured, true);
+  assert.equal(configured.provider, 'resend');
+});
+
+test('Cloudflare edge POST /api/examiner/email-result rejects unauthenticated requests with 401', async () => {
+  const req = new Request('https://markmate.pages.dev/api/examiner/email-result', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      recipientEmail: 'student@example.com',
+      paper: { title: 'Test Paper', pages: [] },
+    }),
+  });
+  const res = await handleEdgeApiRequest(
+    req,
+    { ...TEST_ENV, RESEND_API_KEY: 're_test_123' },
+    'firebase-key'
+  );
+  assert.equal(res.status, 401);
+});
+
+test('Cloudflare edge POST /api/examiner/email-result returns not_configured when RESEND_API_KEY is missing', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_123',
+              email: 'teacher@example.com',
+              emailVerified: true,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const req = new Request('https://markmate.pages.dev/api/examiner/email-result', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer fake-firebase-token',
+      },
+      body: JSON.stringify({
+        recipientEmail: 'student@example.com',
+        paper: {
+          paperId: 'paper-1',
+          title: 'Physics Paper 1',
+          board: 'Edexcel',
+          subject: 'Physics',
+          paperCode: 'WPH11/01',
+          session: 'May/June 2024',
+          level: 'IAS',
+          pages: [],
+        },
+      }),
+    });
+    const res = await handleEdgeApiRequest(req, TEST_ENV, 'firebase-key');
+    assert.equal(res.status, 400);
+    const data = (await res.json()) as { code?: string; error: string };
+    assert.equal(data.code, 'not_configured');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Cloudflare edge POST /api/examiner/email-result validates inputs and sends checked paper via Resend', async () => {
+  const originalFetch = globalThis.fetch;
+  let resendPayload: Record<string, unknown> | null = null;
+  let resendAuthHeader = '';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_123',
+              email: 'teacher@example.com',
+              emailVerified: true,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url === 'https://api.resend.com/emails') {
+      const headers = new Headers(init?.headers);
+      resendAuthHeader = headers.get('Authorization') || '';
+      resendPayload = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      return new Response(JSON.stringify({ id: 'email_msg_001' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  const pdfBase64 = btoa('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n');
+  const envWithEmail: EdgeRuntimeEnv = {
+    ...TEST_ENV,
+    RESEND_API_KEY: 're_test_secret_key',
+    EMAIL_FROM: 'MarkMate <results@example.com>',
+  };
+
+  try {
+    // Reject invalid recipient email
+    const badEmailRes = await handleEdgeApiRequest(
+      new Request('https://markmate.pages.dev/api/examiner/email-result', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          recipientEmail: 'not-an-email',
+          paper: { title: 'Physics Paper 1', pages: [] },
+        }),
+      }),
+      envWithEmail,
+      'firebase-key'
+    );
+    assert.equal(badEmailRes.status, 400);
+
+    // Reject non-PDF attachment
+    const badPdfRes = await handleEdgeApiRequest(
+      new Request('https://markmate.pages.dev/api/examiner/email-result', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          recipientEmail: 'student@example.com',
+          paper: { title: 'Physics Paper 1', pages: [] },
+          pdfBase64: btoa('NOT_A_PDF_FILE_CONTENT'),
+          pdfFilename: 'evil.exe',
+        }),
+      }),
+      envWithEmail,
+      'firebase-key'
+    );
+    assert.equal(badPdfRes.status, 400);
+
+    // Valid send with PDF attachment
+    const okRes = await handleEdgeApiRequest(
+      new Request('https://markmate.pages.dev/api/examiner/email-result', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          recipientEmail: 'student@example.com',
+          studentName: 'Amina',
+          paper: {
+            paperId: 'paper-42',
+            title: 'Mechanics <b>1</b>',
+            board: 'Edexcel',
+            subject: 'Physics',
+            paperCode: 'WPH11/01',
+            session: 'May/June 2024',
+            level: 'IAS',
+            pages: [
+              {
+                pageNumber: 1,
+                scoreAwarded: 7,
+                scoreTotal: 10,
+                notes: ['[M1] Good free-body diagram'],
+                criteriaSummary: ['Q1: 7/10 — Strong method'],
+              },
+            ],
+          },
+          pdfBase64,
+          pdfFilename: 'WPH11 Marked Report',
+        }),
+      }),
+      envWithEmail,
+      'firebase-key'
+    );
+    assert.equal(okRes.status, 200);
+    const data = (await okRes.json()) as {
+      ok: boolean;
+      id: string;
+      to: string;
+      attachedPdf: boolean;
+    };
+    assert.equal(data.ok, true);
+    assert.equal(data.id, 'email_msg_001');
+    assert.equal(data.to, 'student@example.com');
+    assert.equal(data.attachedPdf, true);
+
+    assert.equal(resendAuthHeader, 'Bearer re_test_secret_key');
+    if (!resendPayload) {
+      assert.fail('Expected Resend API payload to be sent');
+    }
+    const sent = resendPayload as Record<string, unknown>;
+    assert.deepEqual(sent.to, ['student@example.com']);
+    assert.equal(sent.from, 'MarkMate <results@example.com>');
+    assert.equal(sent.reply_to, 'teacher@example.com');
+    assert.match(String(sent.subject), /WPH11\/01/);
+    assert.match(String(sent.html), /&lt;b&gt;1&lt;\/b&gt;/);
+    assert.equal(String(sent.html).includes('<b>1</b>'), false);
+    const attachments = sent.attachments as Array<{
+      filename: string;
+      content: string;
+    }>;
+    assert.equal(attachments.length, 1);
+    assert.equal(attachments[0].filename, 'wph11-marked-report.pdf');
+    assert.equal(attachments[0].content, pdfBase64);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Cloudflare edge POST /api/payments/dodo/checkout includes referred_by from D1 user_profiles and optional discount_code', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedDodoBody: Record<string, unknown> | null = null;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_creator_fan',
+              email: 'viewer@example.com',
+              emailVerified: true,
+              displayName: 'Viewer',
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/checkouts')) {
+      capturedDodoBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          checkout_url: 'https://checkout.dodopayments.com/session/cks_ref_1',
+          session_id: 'cks_ref_1',
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  const mockDb = {
+    prepare(sql: string) {
+      const stmt = {
+        bind(..._args: unknown[]) {
+          return stmt;
+        },
+        async first<T>(): Promise<T | null> {
+          if (sql.includes('SELECT referred_by FROM user_profiles')) {
+            return { referred_by: 'dr_nadira_yt' } as T;
+          }
+          return null;
+        },
+        async all<T>() {
+          return { results: [] as T[] };
+        },
+        async run() {
+          return { success: true };
+        },
+      };
+      return stmt;
+    },
+  };
+
+  try {
+    const res = await handleEdgeApiRequest(
+      new Request('https://markmate.dev/api/payments/dodo/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+          Origin: 'https://markmate.dev',
+        },
+        body: JSON.stringify({
+          referredBy: 'should_not_override_d1',
+          discountCode: ' yt-save10! ',
+        }),
+      }),
+      { ...TEST_ENV, DB: mockDb },
+      'firebase-key'
+    );
+    assert.equal(res.status, 200);
+    if (!capturedDodoBody) {
+      assert.fail('Expected Dodo checkout request body');
+    }
+    const body = capturedDodoBody as {
+      metadata?: Record<string, string>;
+      discount_code?: string;
+      feature_flags?: { allow_discount_code?: boolean };
+    };
+    assert.equal(body.metadata?.referred_by, 'dr_nadira_yt');
+    assert.equal(body.metadata?.promo_code, 'YT-SAVE10');
+    assert.equal(body.discount_code, 'YT-SAVE10');
+    assert.equal(body.feature_flags?.allow_discount_code, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+

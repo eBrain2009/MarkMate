@@ -3,6 +3,12 @@ import {
   runExaminerCheckWithWebSearch,
   searchPaperMarkScheme,
 } from '../server/openrouterService.ts';
+import {
+  EmailServiceError,
+  getEmailServiceStatus,
+  sendCheckedPaperEmail,
+} from '../server/emailService.ts';
+import { sanitizeEmailPaperPayload } from './resultEmail.ts';
 import type {
   AiModelPreference,
   ExamBoard,
@@ -39,6 +45,7 @@ import {
   handleCloudflareDataRequest,
   persistProActivationToD1,
 } from './cloudflareDataApi.ts';
+import { sanitizeDiscountCode, sanitizeReferralSlug } from './referral.ts';
 
 export interface EdgeRuntimeEnv extends CloudflareStorageEnv {
   OPENROUTER_API_KEY?: string;
@@ -50,6 +57,8 @@ export interface EdgeRuntimeEnv extends CloudflareStorageEnv {
   DODO_PAYMENTS_WEBHOOK_KEY?: string;
   DODO_PAYMENTS_ENV?: string;
   FIREBASE_WEB_API_KEY?: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
 }
 
 export interface EdgeVerifiedUser {
@@ -668,6 +677,40 @@ export async function handleEdgeApiRequest(
       );
     }
 
+    const checkoutBody = await parseJsonBody<{
+      referredBy?: unknown;
+      discountCode?: unknown;
+    }>(request);
+    const clientRefSlug = sanitizeReferralSlug(checkoutBody?.referredBy);
+    const discountCode = sanitizeDiscountCode(checkoutBody?.discountCode);
+
+    let referredBy: string | null = null;
+    if (env.DB) {
+      try {
+        const refRow = await env.DB.prepare(
+          `SELECT referred_by FROM user_profiles WHERE uid = ? LIMIT 1`
+        )
+          .bind(verifiedUser.uid)
+          .first<{ referred_by?: string | null }>();
+        referredBy = sanitizeReferralSlug(refRow?.referred_by);
+        if (!referredBy && clientRefSlug) {
+          await env.DB.prepare(
+            `UPDATE user_profiles
+             SET referred_by = ?, updated_at = ?
+             WHERE uid = ? AND (referred_by IS NULL OR referred_by = '')`
+          )
+            .bind(clientRefSlug, new Date().toISOString(), verifiedUser.uid)
+            .run();
+          referredBy = clientRefSlug;
+        }
+      } catch {
+        // Migration 0002_add_referred_by.sql may not be applied yet; continue checkout safely
+        referredBy = clientRefSlug;
+      }
+    } else {
+      referredBy = clientRefSlug;
+    }
+
     const baseUrl = resolveSafeReturnOrigin({
       originHeader: request.headers.get('origin') || undefined,
       protocol: url.protocol.replace(':', ''),
@@ -675,25 +718,41 @@ export async function handleEdgeApiRequest(
       envAppUrl: env.APP_URL,
     });
 
+    const checkoutMetadata: Record<string, string> = {
+      firebase_uid: verifiedUser.uid,
+      plan_id: 'pro_20',
+    };
+    if (referredBy) {
+      checkoutMetadata.referred_by = referredBy;
+    }
+    if (discountCode) {
+      checkoutMetadata.promo_code = discountCode;
+    }
+
+    const checkoutPayload: Record<string, unknown> = {
+      product_cart: [{ product_id: productId, quantity: 1 }],
+      customer: {
+        email: verifiedUser.email,
+        name: verifiedUser.displayName || 'MarkMate Member',
+      },
+      metadata: checkoutMetadata,
+      feature_flags: {
+        allow_discount_code: true,
+      },
+      return_url: `${baseUrl}/?dodo_status=success`,
+      cancel_url: `${baseUrl}/?dodo_status=cancelled`,
+    };
+    if (discountCode) {
+      checkoutPayload.discount_code = discountCode;
+    }
+
     try {
       const session = await callDodoRestWithFallback<{
         checkout_url?: string;
         session_id?: string;
       }>(env, '/checkouts', {
         method: 'POST',
-        body: {
-          product_cart: [{ product_id: productId, quantity: 1 }],
-          customer: {
-            email: verifiedUser.email,
-            name: verifiedUser.displayName || 'MarkMate Member',
-          },
-          metadata: {
-            firebase_uid: verifiedUser.uid,
-            plan_id: 'pro_20',
-          },
-          return_url: `${baseUrl}/?dodo_status=success`,
-          cancel_url: `${baseUrl}/?dodo_status=cancelled`,
-        },
+        body: checkoutPayload,
       });
 
       const checkoutUrl = sanitizeExternalCheckoutUrl(session.checkout_url);
@@ -1358,6 +1417,68 @@ export async function handleEdgeApiRequest(
       const { status, message } = classifySafeApiError(
         err,
         'Examiner check failed. Please try again.'
+      );
+      return jsonResponse({ error: message }, status);
+    }
+  }
+
+  if (pathname === '/api/email/status' && method === 'GET') {
+    return jsonResponse(getEmailServiceStatus(env));
+  }
+
+  if (pathname === '/api/examiner/email-result' && method === 'POST') {
+    const verifiedUser = await verifyFirebaseIdTokenEdge(
+      request.headers.get('authorization'),
+      firebaseApiKey
+    );
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      return jsonResponse(
+        {
+          error:
+            'Sign in with a verified MarkMate account to email checked papers.',
+        },
+        401
+      );
+    }
+
+    const body = await parseJsonBody<{
+      recipientEmail?: unknown;
+      studentName?: unknown;
+      paper?: unknown;
+      pdfBase64?: unknown;
+      pdfFilename?: unknown;
+    }>(request);
+
+    const paperPayload = sanitizeEmailPaperPayload(body?.paper);
+    if (!paperPayload) {
+      return jsonResponse(
+        { error: 'Valid checked paper summary is required.' },
+        400
+      );
+    }
+
+    try {
+      const result = await sendCheckedPaperEmail({
+        recipientEmail:
+          typeof body?.recipientEmail === 'string' ? body.recipientEmail : '',
+        studentName:
+          typeof body?.studentName === 'string' ? body.studentName : undefined,
+        paper: paperPayload,
+        pdfBase64:
+          typeof body?.pdfBase64 === 'string' ? body.pdfBase64 : undefined,
+        pdfFilename:
+          typeof body?.pdfFilename === 'string' ? body.pdfFilename : undefined,
+        replyToEmail: verifiedUser.email,
+        env,
+      });
+      return jsonResponse(result);
+    } catch (err) {
+      if (err instanceof EmailServiceError) {
+        return jsonResponse({ error: err.message, code: err.code }, err.status);
+      }
+      const { status, message } = classifySafeApiError(
+        err,
+        'Unable to email the checked paper. Please try again.'
       );
       return jsonResponse({ error: message }, status);
     }

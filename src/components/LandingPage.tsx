@@ -1,4 +1,8 @@
 import { AiCheckBurstMark, ArrowRight, FileDown } from './HandIcons';
+import {
+  CANONICAL_PAPERS,
+  getCanonicalPaperPath,
+} from '../utils/canonicalPapers';
 import { NON_AFFILIATION_DISCLAIMER } from '../utils/compliance';
 import type { LegalPageId } from '../utils/routing';
 import type { ThemeMode } from '../utils/theme';
@@ -28,6 +32,8 @@ interface LandingPageProps {
   onStartFree: () => void;
   onBrowseLibrary: () => void;
   onOpenLegalPage?: (page: LegalPageId) => void;
+  onOpenPapersIndex?: () => void;
+  onOpenPaperGuide?: (board: string, slug: string) => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
 }
@@ -96,6 +102,8 @@ export function LandingPage({
   onStartFree,
   onBrowseLibrary,
   onOpenLegalPage,
+  onOpenPapersIndex,
+  onOpenPaperGuide,
   theme,
   onToggleTheme,
 }: LandingPageProps) {
@@ -691,6 +699,36 @@ export function LandingPage({
             </div>
 
             <p className="text-xs text-slate-500 shrink-0">© 2026 MarkMate</p>
+          </div>
+
+          <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-500">
+            <a
+              href="/papers"
+              onClick={(e) => {
+                if (onOpenPapersIndex) {
+                  e.preventDefault();
+                  onOpenPapersIndex();
+                }
+              }}
+              className="font-semibold text-slate-700 hover:text-slate-900 hover:underline"
+            >
+              Paper Guides:
+            </a>
+            {CANONICAL_PAPERS.map((entry) => (
+              <a
+                key={getCanonicalPaperPath(entry)}
+                href={getCanonicalPaperPath(entry)}
+                onClick={(e) => {
+                  if (onOpenPaperGuide) {
+                    e.preventDefault();
+                    onOpenPaperGuide(entry.boardSlug, entry.slug);
+                  }
+                }}
+                className="hover:text-slate-900 hover:underline"
+              >
+                {entry.paperCode} ({entry.session})
+              </a>
+            ))}
           </div>
 
           <p className="border-t border-slate-100 pt-4 text-[11px] leading-relaxed text-slate-500">

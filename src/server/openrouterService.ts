@@ -30,6 +30,7 @@ import {
 } from '../utils/ocrGrounding.ts';
 import {
   buildMarkSchemeQuery,
+  buildModelKnowledgeFallbackScheme,
   sanitizeAnnotations,
   summarizePageScore,
 } from '../utils/papers.ts';
@@ -37,6 +38,7 @@ import {
 export interface ExaminerCheckResult {
   markSchemeSummary: string;
   markSchemeSources: MarkingSchemeSource[];
+  groundingMode: 'web' | 'model-knowledge';
   annotations: ExaminerAnnotation[];
   criteria: MarkingCriterion[];
   pageScoreAwarded: number;
@@ -128,14 +130,18 @@ function isNonRetryableOpenRouterError(err: unknown): boolean {
   );
 }
 
-async function withOpenRouterRetry<T>(fn: () => Promise<T>): Promise<T> {
+async function withOpenRouterRetry<T>(
+  fn: () => Promise<T>,
+  options?: { maxAttempts?: number }
+): Promise<T> {
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? 3);
   let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       return await fn();
     } catch (err) {
       lastError = err;
-      if (isNonRetryableOpenRouterError(err) || attempt === 2) {
+      if (isNonRetryableOpenRouterError(err) || attempt === maxAttempts - 1) {
         throw err;
       }
       const status = err instanceof OpenRouterApiError ? err.status : 0;
@@ -180,22 +186,24 @@ function shouldTryNextModelCandidate(err: unknown): boolean {
   );
 }
 
-function isOpenRouterWalletOrPluginError(err: unknown): boolean {
-  if (err instanceof OpenRouterApiError) {
-    if (err.status === 401) return false;
-    if (err.status === 402) return true;
+function isAuthError(err: unknown): boolean {
+  if (err instanceof OpenRouterApiError && err.status === 401) {
+    return true;
   }
   const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
-  if (msg.includes('401') || msg.includes('unauthorized') || msg.includes('user not found')) {
-    return false;
-  }
   return (
-    msg.includes('402') ||
-    msg.includes('insufficient credits') ||
-    msg.includes('payment required') ||
-    msg.includes('plugin') ||
-    msg.includes('web search')
+    msg.includes('401') ||
+    msg.includes('unauthorized') ||
+    msg.includes('invalid_api_key') ||
+    msg.includes('invalid api key') ||
+    msg.includes('user not found')
   );
+}
+
+function isFatalAuthOrConfigError(err: unknown): boolean {
+  if (isAuthError(err)) return true;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return msg.includes('OPENROUTER_API_KEY');
 }
 
 async function callOpenRouterSingleModel(params: {
@@ -220,19 +228,30 @@ async function callOpenRouterSingleModel(params: {
     maxTokens: params.maxTokens,
   });
 
-  return withOpenRouterRetry(async () => {
-    const res = await fetch(OPENROUTER_API_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${params.apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': params.referer,
-        'X-Title': 'MarkMate',
-      },
-      body: JSON.stringify(body),
-    });
+  const timeoutMs = params.useWebPlugin ? 15_000 : 28_000;
 
-    const rawBody = await res.text();
+  return withOpenRouterRetry(
+    async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let res: Response;
+      try {
+        res = await fetch(OPENROUTER_API_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${params.apiKey}`,
+            'Content-Type': 'application/json',
+            'HTTP-Referer': params.referer,
+            'X-Title': 'MarkMate',
+          },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+
+      const rawBody = await res.text();
     let data: OpenRouterCompletionResponse = {};
     try {
       data = rawBody ? (JSON.parse(rawBody) as OpenRouterCompletionResponse) : {};
@@ -265,8 +284,10 @@ async function callOpenRouterSingleModel(params: {
       choice?.message?.annotations
     );
 
-    return { text, sources };
-  });
+      return { text, sources };
+    },
+    { maxAttempts: params.useWebPlugin ? 1 : 3 }
+  );
 }
 
 async function callOpenRouterRaw(params: {
@@ -305,12 +326,12 @@ async function callOpenRouterRaw(params: {
       });
     } catch (err) {
       lastError = err;
-      if (err instanceof OpenRouterApiError && err.status === 401) {
+      if (isAuthError(err)) {
         throw err;
       }
-      // If OpenRouter web plugin failed due to empty wallet (402) or plugin restriction,
-      // exit immediately so caller can drop the web plugin and continue without it.
-      if (params.useWebPlugin && isOpenRouterWalletOrPluginError(err)) {
+      // Whenever OpenRouter web fetching fails (402 wallet, plugin restriction, 400/404/429/5xx, timeout),
+      // exit immediately so caller can drop the web plugin and continue via free search or model knowledge.
+      if (params.useWebPlugin) {
         throw err;
       }
       const hasMore = i < candidates.length - 1;
@@ -342,7 +363,7 @@ async function callOpenRouterWithOptionalImages(params: {
       env: params.env,
     });
   } catch (err) {
-    if (params.useWebPlugin && isOpenRouterWalletOrPluginError(err)) {
+    if (params.useWebPlugin || isAuthError(err)) {
       throw err;
     }
     if (
@@ -365,7 +386,7 @@ async function callOpenRouterWithOptionalImages(params: {
 }
 
 async function callOpenRouterWithAlwaysOnWeb(params: {
-  buildPrompt: (webContext: string) => string;
+  buildPrompt: (webContext: string, usingOwnKnowledge?: boolean) => string;
   imageDataUrls?: string[];
   preferTextOnly?: boolean;
   freeWebSearchQuery: {
@@ -377,7 +398,11 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
   reasoningEffort?: 'low' | 'medium';
   aiModelPreference?: AiModelPreference;
   env?: OpenRouterRuntimeEnv;
-}): Promise<{ text: string; sources: MarkingSchemeSource[] }> {
+}): Promise<{
+  text: string;
+  sources: MarkingSchemeSource[];
+  groundingMode: 'web' | 'model-knowledge';
+}> {
   const validImages = params.preferTextOnly ? [] : params.imageDataUrls ?? [];
 
   // When DEEPSEEK_API_KEY is configured, fetch structured web search snippets
@@ -389,7 +414,7 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
         deepseekApiKey: params.env?.DEEPSEEK_API_KEY,
       });
       if (searchRes.contextText) {
-        const groundedPrompt = params.buildPrompt(searchRes.contextText);
+        const groundedPrompt = params.buildPrompt(searchRes.contextText, false);
         const groundedContent =
           validImages.length > 0
             ? buildMultimodalUserContent({
@@ -406,20 +431,22 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
           requiresVision: validImages.length > 0,
           env: params.env,
         });
+        const sources = res.sources.length > 0 ? res.sources : searchRes.sources;
         return {
           text: res.text,
-          sources: res.sources.length > 0 ? res.sources : searchRes.sources,
+          sources,
+          groundingMode: sources.length > 0 ? 'web' : 'model-knowledge',
         };
       }
     } catch (err) {
-      if (err instanceof OpenRouterApiError && err.status === 401) {
+      if (isFatalAuthOrConfigError(err)) {
         throw err;
       }
       // Fall through cleanly if DeepSeek Web Search fails
     }
   }
 
-  const primaryPrompt = params.buildPrompt('');
+  const primaryPrompt = params.buildPrompt('', false);
   const primaryContent =
     validImages.length > 0
       ? buildMultimodalUserContent({
@@ -429,7 +456,7 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
       : primaryPrompt;
 
   try {
-    return await callOpenRouterWithOptionalImages({
+    const res = await callOpenRouterWithOptionalImages({
       content: primaryContent,
       textOnlyFallbackPrompt: primaryPrompt,
       useWebPlugin: true,
@@ -438,13 +465,19 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
       requiresVision: validImages.length > 0,
       env: params.env,
     });
+    return {
+      text: res.text,
+      sources: res.sources,
+      groundingMode: res.sources.length > 0 ? 'web' : 'model-knowledge',
+    };
   } catch (err) {
-    if (err instanceof OpenRouterApiError && err.status === 401) {
+    if (isFatalAuthOrConfigError(err)) {
       throw err;
     }
 
-    // OpenRouter web fetching failed (e.g. empty wallet 402 or web plugin unsupported):
-    // continue cleanly without OpenRouter web plugin, enriching with free public web search if reachable.
+    // OpenRouter web fetching failed (e.g. empty wallet 402, unsupported plugin, timeout, or upstream error):
+    // continue cleanly without OpenRouter web plugin, enriching with free public web search if reachable,
+    // or proceeding directly with the model's own syllabus & marking knowledge.
     let freeSources: MarkingSchemeSource[] = [];
     let webContext = '';
     try {
@@ -458,7 +491,8 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
       // Proceed cleanly with model-only inference if free web lookup is unavailable
     }
 
-    const fallbackPrompt = params.buildPrompt(webContext);
+    const usingOwnKnowledge = !webContext;
+    const fallbackPrompt = params.buildPrompt(webContext, usingOwnKnowledge);
     const fallbackContent =
       validImages.length > 0
         ? buildMultimodalUserContent({
@@ -477,9 +511,11 @@ async function callOpenRouterWithAlwaysOnWeb(params: {
       env: params.env,
     });
 
+    const finalSources = res.sources.length > 0 ? res.sources : freeSources;
     return {
       text: res.text,
-      sources: res.sources.length > 0 ? res.sources : freeSources,
+      sources: finalSources,
+      groundingMode: finalSources.length > 0 ? 'web' : 'model-knowledge',
     };
   }
 }
@@ -736,40 +772,59 @@ export async function runExaminerCheckWithWebSearch(params: {
   const queries = buildExamSearchQueries(params.paper);
   const preferTextForDeepSeek = params.aiModelPreference === 'deepseek-free';
 
-  const schemeRes = await callOpenRouterWithAlwaysOnWeb({
-    buildPrompt: (webContext) =>
-      [
-        `You are a senior ${params.paper.board} examiner preparing the marking scheme criteria from syllabus standards${webContext ? ' and retrieved web search references' : ''}:`,
-        `Board: ${params.paper.board}`,
-        `Qualification: ${params.paper.level}`,
-        `Subject: ${params.paper.subject}`,
-        `Paper Code: ${params.paper.paperCode}`,
-        `Session: ${params.paper.session}`,
-        `Page: ${params.pageNumber}`,
-        `Paper Reference: ${query}`,
-        params.focusNote ? `Student focus note: ${params.focusNote}` : '',
-        webContext
-          ? `--- WEB SEARCH REFERENCES ---\n${webContext}\n--- END WEB REFERENCES ---`
-          : '',
-        `Provide concise, accurate marking scheme criteria covering mark allocation codes (e.g. M1, A1, B1, C1), key required steps, acceptable alternative methods, and common examiner deductions for the questions on this page.`,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    imageDataUrls: [params.pageImageDataUrl],
-    preferTextOnly: preferTextForDeepSeek,
-    freeWebSearchQuery: {
-      query: queries.webQuery,
-      wikiQuery: queries.wikiQuery,
-      keywords: queries.keywords,
-      maxResults: 5,
-    },
-    aiModelPreference: params.aiModelPreference,
-    env: params.env,
-  });
+  let schemeRes: {
+    text: string;
+    sources: MarkingSchemeSource[];
+    groundingMode: 'web' | 'model-knowledge';
+  };
+  try {
+    schemeRes = await callOpenRouterWithAlwaysOnWeb({
+      buildPrompt: (webContext, usingOwnKnowledge) =>
+        [
+          `You are a senior ${params.paper.board} examiner preparing the marking scheme criteria from syllabus standards${webContext ? ' and retrieved web search references' : ''}:`,
+          `Board: ${params.paper.board}`,
+          `Qualification: ${params.paper.level}`,
+          `Subject: ${params.paper.subject}`,
+          `Paper Code: ${params.paper.paperCode}`,
+          `Session: ${params.paper.session}`,
+          `Page: ${params.pageNumber}`,
+          `Paper Reference: ${query}`,
+          params.focusNote ? `Student focus note: ${params.focusNote}` : '',
+          webContext
+            ? `--- WEB SEARCH REFERENCES ---\n${webContext}\n--- END WEB REFERENCES ---`
+            : '',
+          usingOwnKnowledge
+            ? `Web search is unavailable. Use your own ${params.paper.board} ${params.paper.subject} syllabus knowledge and the page image directly to prepare accurate marking criteria — do not refuse or mention lacking web access.`
+            : '',
+          `Provide concise, accurate marking scheme criteria covering mark allocation codes (e.g. M1, A1, B1, C1), key required steps, acceptable alternative methods, and common examiner deductions for the questions on this page.`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      imageDataUrls: [params.pageImageDataUrl],
+      preferTextOnly: preferTextForDeepSeek,
+      freeWebSearchQuery: {
+        query: queries.webQuery,
+        wikiQuery: queries.wikiQuery,
+        keywords: queries.keywords,
+        maxResults: 5,
+      },
+      aiModelPreference: params.aiModelPreference,
+      env: params.env,
+    });
+  } catch (err) {
+    if (isFatalAuthOrConfigError(err)) {
+      throw err;
+    }
+    schemeRes = {
+      text: buildModelKnowledgeFallbackScheme(params.paper, params.focusNote),
+      sources: [],
+      groundingMode: 'model-knowledge',
+    };
+  }
 
   const markSchemeSummary =
     schemeRes.text ||
-    `AI Examiner marking criteria prepared for ${params.paper.board} ${params.paper.paperCode}.`;
+    buildModelKnowledgeFallbackScheme(params.paper, params.focusNote);
 
   const ocrPromptMap = formatOcrPromptMap(params.ocrLayout, 60);
   const annotationPrompt = [
@@ -843,6 +898,7 @@ export async function runExaminerCheckWithWebSearch(params: {
   return {
     markSchemeSummary,
     markSchemeSources: schemeRes.sources,
+    groundingMode: schemeRes.groundingMode,
     annotations,
     criteria,
     pageScoreAwarded: score.awarded,
@@ -859,6 +915,7 @@ export async function searchPaperMarkScheme(params: {
 }): Promise<{
   markSchemeSummary: string;
   markSchemeSources: MarkingSchemeSource[];
+  groundingMode: 'web' | 'model-knowledge';
 }> {
   const query = buildMarkSchemeQuery(params.paper, 1);
   const queries = buildExamSearchQueries(params.paper);
@@ -866,44 +923,64 @@ export async function searchPaperMarkScheme(params: {
   const preferTextForDeepSeek =
     params.aiModelPreference === 'deepseek-free' || sampleImages.length === 0;
 
-  const schemeRes = await callOpenRouterWithAlwaysOnWeb({
-    buildPrompt: (webContext) =>
-      [
-        `You are a senior ${params.paper.board} examiner preparing the marking scheme criteria from syllabus standards${webContext ? ' and retrieved web search references' : ''}:`,
-        `Board: ${params.paper.board}`,
-        `Qualification: ${params.paper.level}`,
-        `Subject: ${params.paper.subject}`,
-        `Paper Code: ${params.paper.paperCode}`,
-        `Session: ${params.paper.session}`,
-        `Total Marks: ${params.paper.totalMarks}`,
-        `Paper Reference: ${query}`,
-        params.focusNote ? `Candidate focus note: ${params.focusNote}` : '',
-        webContext
-          ? `--- WEB SEARCH REFERENCES ---\n${webContext}\n--- END WEB REFERENCES ---`
-          : '',
-        `Provide a structured marking scheme summary covering mark allocation codes (M1, A1, B1, C1, AO1/AO2/AO3), key required method steps for the questions, acceptable alternatives, and common examiner deductions.`,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    imageDataUrls: sampleImages,
-    preferTextOnly: preferTextForDeepSeek,
-    freeWebSearchQuery: {
-      query: queries.webQuery,
-      wikiQuery: queries.wikiQuery,
-      keywords: queries.keywords,
-      maxResults: 5,
-    },
-    aiModelPreference: params.aiModelPreference,
-    env: params.env,
-  });
+  let schemeRes: {
+    text: string;
+    sources: MarkingSchemeSource[];
+    groundingMode: 'web' | 'model-knowledge';
+  };
+  try {
+    schemeRes = await callOpenRouterWithAlwaysOnWeb({
+      buildPrompt: (webContext, usingOwnKnowledge) =>
+        [
+          `You are a senior ${params.paper.board} examiner preparing the marking scheme criteria from syllabus standards${webContext ? ' and retrieved web search references' : ''}:`,
+          `Board: ${params.paper.board}`,
+          `Qualification: ${params.paper.level}`,
+          `Subject: ${params.paper.subject}`,
+          `Paper Code: ${params.paper.paperCode}`,
+          `Session: ${params.paper.session}`,
+          `Total Marks: ${params.paper.totalMarks}`,
+          `Paper Reference: ${query}`,
+          params.focusNote ? `Candidate focus note: ${params.focusNote}` : '',
+          webContext
+            ? `--- WEB SEARCH REFERENCES ---\n${webContext}\n--- END WEB REFERENCES ---`
+            : '',
+          usingOwnKnowledge
+            ? `Web search is unavailable. Continue directly using your own ${params.paper.board} ${params.paper.subject} syllabus knowledge and sample pages — do not refuse or mention lacking web access.`
+            : '',
+          `Provide a structured marking scheme summary covering mark allocation codes (M1, A1, B1, C1, AO1/AO2/AO3), key required method steps for the questions, acceptable alternatives, and common examiner deductions.`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      imageDataUrls: sampleImages,
+      preferTextOnly: preferTextForDeepSeek,
+      freeWebSearchQuery: {
+        query: queries.webQuery,
+        wikiQuery: queries.wikiQuery,
+        keywords: queries.keywords,
+        maxResults: 5,
+      },
+      aiModelPreference: params.aiModelPreference,
+      env: params.env,
+    });
+  } catch (err) {
+    if (isFatalAuthOrConfigError(err)) {
+      throw err;
+    }
+    schemeRes = {
+      text: buildModelKnowledgeFallbackScheme(params.paper, params.focusNote),
+      sources: [],
+      groundingMode: 'model-knowledge',
+    };
+  }
 
   const markSchemeSummary =
     schemeRes.text ||
-    `AI Examiner marking criteria prepared for ${params.paper.board} ${params.paper.paperCode}.`;
+    buildModelKnowledgeFallbackScheme(params.paper, params.focusNote);
 
   return {
     markSchemeSummary,
     markSchemeSources: schemeRes.sources,
+    groundingMode: schemeRes.groundingMode,
   };
 }
 

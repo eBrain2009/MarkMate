@@ -22,6 +22,7 @@ import {
   computeOneMonthBillingCycle,
   isBillingCycleExpired,
 } from './quota.ts';
+import { sanitizeReferralSlug } from './referral.ts';
 
 export interface VerifiedDataUser {
   uid: string;
@@ -77,6 +78,7 @@ interface UserProfileRow {
   billing_cycle_end: string;
   subscription_status: string;
   dodo_session_id: string | null;
+  referred_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -242,8 +244,10 @@ export async function persistProActivationToD1(
 
 async function ensureUserRowInD1(
   db: NonNullable<CloudflareStorageEnv['DB']>,
-  user: VerifiedDataUser
+  user: VerifiedDataUser,
+  referredByInput?: unknown
 ): Promise<UserProfileRow> {
+  const sanitizedRef = sanitizeReferralSlug(referredByInput);
   const existing = await db
     .prepare(`SELECT * FROM user_profiles WHERE uid = ? LIMIT 1`)
     .bind(user.uid)
@@ -258,27 +262,53 @@ async function ensureUserRowInD1(
       'MarkMate Member'
     ).slice(0, 80);
     const handle = normalizeHandle(user.email.split('@')[0] || displayName, user.uid);
-    await db
-      .prepare(
-        `INSERT INTO user_profiles (
-          uid, email, display_name, handle, bio, specialty_boards_json, accent_theme,
-          plan_id, plan_name, price_usd_monthly, checks_limit, checks_used,
-          billing_cycle_start, billing_cycle_end, subscription_status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, '', '[]', 'slate', 'starter_free', 'Free Tier', ?, ?, 0, ?, ?, 'active', ?, ?)`
-      )
-      .bind(
-        user.uid,
-        user.email.slice(0, 160),
-        displayName,
-        handle,
-        FREE_PLAN_PRICE_USD,
-        FREE_PLAN_MONTHLY_LIMIT,
-        cycle.start,
-        cycle.end,
-        now,
-        now
-      )
-      .run();
+    try {
+      await db
+        .prepare(
+          `INSERT INTO user_profiles (
+            uid, email, display_name, handle, bio, specialty_boards_json, accent_theme,
+            plan_id, plan_name, price_usd_monthly, checks_limit, checks_used,
+            billing_cycle_start, billing_cycle_end, subscription_status, referred_by, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, '', '[]', 'slate', 'starter_free', 'Free Tier', ?, ?, 0, ?, ?, 'active', ?, ?, ?)`
+        )
+        .bind(
+          user.uid,
+          user.email.slice(0, 160),
+          displayName,
+          handle,
+          FREE_PLAN_PRICE_USD,
+          FREE_PLAN_MONTHLY_LIMIT,
+          cycle.start,
+          cycle.end,
+          sanitizedRef,
+          now,
+          now
+        )
+        .run();
+    } catch {
+      // Fallback for D1 instances where migration 0002_add_referred_by.sql has not been applied yet
+      await db
+        .prepare(
+          `INSERT INTO user_profiles (
+            uid, email, display_name, handle, bio, specialty_boards_json, accent_theme,
+            plan_id, plan_name, price_usd_monthly, checks_limit, checks_used,
+            billing_cycle_start, billing_cycle_end, subscription_status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, '', '[]', 'slate', 'starter_free', 'Free Tier', ?, ?, 0, ?, ?, 'active', ?, ?)`
+        )
+        .bind(
+          user.uid,
+          user.email.slice(0, 160),
+          displayName,
+          handle,
+          FREE_PLAN_PRICE_USD,
+          FREE_PLAN_MONTHLY_LIMIT,
+          cycle.start,
+          cycle.end,
+          now,
+          now
+        )
+        .run();
+    }
 
     return {
       uid: user.uid,
@@ -297,9 +327,27 @@ async function ensureUserRowInD1(
       billing_cycle_end: cycle.end,
       subscription_status: 'active',
       dodo_session_id: null,
+      referred_by: sanitizedRef,
       created_at: now,
       updated_at: now,
     };
+  }
+
+  let nextReferredBy = existing.referred_by ?? null;
+  if (sanitizedRef && !existing.referred_by) {
+    try {
+      await db
+        .prepare(
+          `UPDATE user_profiles
+           SET referred_by = ?, updated_at = ?
+           WHERE uid = ? AND (referred_by IS NULL OR referred_by = '')`
+        )
+        .bind(sanitizedRef, now, user.uid)
+        .run();
+      nextReferredBy = sanitizedRef;
+    } catch {
+      // Ignore if migration 0002_add_referred_by.sql has not been applied yet
+    }
   }
 
   if (isBillingCycleExpired(existing.billing_cycle_end)) {
@@ -322,6 +370,7 @@ async function ensureUserRowInD1(
       .run();
     return {
       ...existing,
+      referred_by: nextReferredBy,
       checks_used: 0,
       checks_limit: nextLimit,
       billing_cycle_start: cycle.start,
@@ -331,7 +380,10 @@ async function ensureUserRowInD1(
     };
   }
 
-  return existing;
+  return {
+    ...existing,
+    referred_by: nextReferredBy,
+  };
 }
 
 export async function handleCloudflareDataRequest(params: {
@@ -362,7 +414,8 @@ export async function handleCloudflareDataRequest(params: {
     if (!user || !user.emailVerified) {
       return jsonRes({ error: 'Verified sign-in required.' }, 401);
     }
-    const row = await ensureUserRowInD1(db, user);
+    const body = await readJson<{ referredBy?: unknown }>(request);
+    const row = await ensureUserRowInD1(db, user, body?.referredBy);
     return jsonRes({
       ok: true,
       profile: mapPublicProfile(row),

@@ -141,6 +141,23 @@ export function buildMarkSchemeQuery(
   return `${paper.board} ${paper.level} ${paper.subject} ${paper.paperCode} ${paper.session} official mark scheme marking criteria page ${pageNumber}`;
 }
 
+export function buildModelKnowledgeFallbackScheme(
+  paper: Pick<PastPaper, 'board' | 'subject' | 'paperCode' | 'session' | 'level' | 'totalMarks'>,
+  focusNote?: string
+): string {
+  const cleanFocus = focusNote?.trim();
+  return [
+    `AI Examiner self-knowledge rubric (${paper.board} ${paper.level} ${paper.subject}, ${paper.paperCode}, ${paper.session}, total ${paper.totalMarks || 75} marks).`,
+    `Web mark-scheme lookup was unavailable, so grade directly from official ${paper.board} ${paper.subject} syllabus standards and the printed questions on each page:`,
+    `- Allocate standard mark codes strictly: M1/M2 (valid method/formula substitution), A1 (accurate numerical/algebraic/factual result), B1 (independent correct statement/value/graph feature), C1 (communication/units/significant figures), and apply follow-through (FT) credit on valid later steps after an earlier slip.`,
+    `- Accept valid alternative solution methods unless the question specifies a required technique.`,
+    `- Deduct for missing units, sign/rounding errors, incomplete justifications, or incorrect graph intercepts/asymptotes, and explain each deduction concisely.`,
+    cleanFocus ? `Candidate focus instruction: ${cleanFocus}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export const LOCAL_DRAFT_PREFIX = 'local-draft-';
 
 export function isLocalDraftPaperId(paperId: string | null | undefined): boolean {

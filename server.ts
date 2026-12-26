@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import type {
@@ -24,6 +25,12 @@ import {
   runExaminerCheckWithWebSearch,
   searchPaperMarkScheme,
 } from './src/server/openrouterService.ts';
+import {
+  EmailServiceError,
+  getEmailServiceStatus,
+  sendCheckedPaperEmail,
+} from './src/server/emailService.ts';
+import { sanitizeEmailPaperPayload } from './src/utils/resultEmail.ts';
 import { loadStore, saveStore } from './src/server/store.ts';
 import { isDeepSeekSearchConfigured } from './src/utils/freeWebSearch.ts';
 import { sanitizeOcrLayout } from './src/utils/ocrGrounding.ts';
@@ -33,6 +40,20 @@ import {
 } from './src/utils/openrouter.ts';
 import { EXAM_BOARDS, normalizePaperCode } from './src/utils/papers.ts';
 import { validateComplianceReportPayload } from './src/utils/compliance.ts';
+import {
+  buildRobotsTxt,
+  buildSitemapXml,
+  findCanonicalPaper,
+} from './src/utils/canonicalPapers.ts';
+import {
+  renderCanonicalPaperHtml,
+  renderNotFoundPaperHtml,
+  renderPapersIndexHtml,
+} from './src/utils/paperSeoHtml.ts';
+import {
+  sanitizeDiscountCode,
+  sanitizeReferralSlug,
+} from './src/utils/referral.ts';
 import {
   canRunPaperCheck,
   consumePaperCheck,
@@ -111,7 +132,12 @@ async function startServer() {
       aiModel: normalizeOpenRouterModel(process.env.OPENROUTER_MODEL),
       webSearchConfigured: webSearchReady,
       webSearchProvider: webSearchReady ? 'deepseek' : 'fallback',
+      emailConfigured: getEmailServiceStatus().configured,
     });
+  });
+
+  app.get('/api/email/status', (_req, res) => {
+    res.json(getEmailServiceStatus());
   });
 
   app.get('/api/bootstrap', (_req, res) => {
@@ -145,6 +171,9 @@ async function startServer() {
       envAppUrl: process.env.APP_URL,
     });
 
+    const referredBy = sanitizeReferralSlug(req.body?.referredBy) ?? undefined;
+    const discountCode = sanitizeDiscountCode(req.body?.discountCode) ?? undefined;
+
     try {
       const returnUrl = `${baseUrl}/?dodo_status=success`;
       const cancelUrl = `${baseUrl}/?dodo_status=cancelled`;
@@ -154,6 +183,8 @@ async function startServer() {
         name: verifiedUser.displayName,
         returnUrl,
         cancelUrl,
+        referredBy,
+        discountCode,
       });
       res.json(result);
     } catch (err) {
@@ -718,6 +749,56 @@ async function startServer() {
     res.json({ subscription: store.subscription });
   });
 
+  app.post('/api/examiner/email-result', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({
+        error: 'Sign in with a verified MarkMate account to email checked papers.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      recipientEmail?: unknown;
+      studentName?: unknown;
+      paper?: unknown;
+      pdfBase64?: unknown;
+      pdfFilename?: unknown;
+    };
+
+    const paperPayload = sanitizeEmailPaperPayload(body?.paper);
+    if (!paperPayload) {
+      res.status(400).json({ error: 'Valid checked paper summary is required.' });
+      return;
+    }
+
+    try {
+      const result = await sendCheckedPaperEmail({
+        recipientEmail:
+          typeof body?.recipientEmail === 'string' ? body.recipientEmail : '',
+        studentName:
+          typeof body?.studentName === 'string' ? body.studentName : undefined,
+        paper: paperPayload,
+        pdfBase64:
+          typeof body?.pdfBase64 === 'string' ? body.pdfBase64 : undefined,
+        pdfFilename:
+          typeof body?.pdfFilename === 'string' ? body.pdfFilename : undefined,
+        replyToEmail: verifiedUser.email,
+      });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof EmailServiceError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      const { status, message } = toSafeApiError(
+        err,
+        'Unable to email the checked paper. Please try again.'
+      );
+      res.status(status).json({ error: message });
+    }
+  });
+
   app.post('/api/compliance/report', (req, res) => {
     const validated = validateComplianceReportPayload(req.body ?? {});
     if (!validated.ok) {
@@ -773,14 +854,106 @@ async function startServer() {
     }
   );
 
+  // Dynamic robots.txt & sitemap.xml including all canonical /papers/:board/:slug URLs
+  app.get('/robots.txt', (_req, res) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildRobotsTxt());
+  });
+
+  app.get('/sitemap.xml', (_req, res) => {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildSitemapXml());
+  });
+
+  const readBaseHtml = (viteServer?: Awaited<ReturnType<typeof createViteServer>>, reqUrl = '/') => {
+    if (process.env.NODE_ENV !== 'production' && viteServer) {
+      const raw = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+      return viteServer.transformIndexHtml(reqUrl, raw);
+    }
+    return Promise.resolve(
+      fs.readFileSync(path.resolve(process.cwd(), 'dist', 'index.html'), 'utf-8')
+    );
+  };
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.get('/papers', async (req, res, next) => {
+      try {
+        const baseHtml = await readBaseHtml(vite, req.originalUrl);
+        res
+          .status(200)
+          .set('Content-Type', 'text/html; charset=utf-8')
+          .send(renderPapersIndexHtml(baseHtml));
+      } catch (err) {
+        next(err);
+      }
+    });
+
+    app.get('/papers/:board/:slug', async (req, res, next) => {
+      try {
+        const baseHtml = await readBaseHtml(vite, req.originalUrl);
+        const entry = findCanonicalPaper(req.params.board, req.params.slug);
+        if (!entry) {
+          res
+            .status(404)
+            .set('Content-Type', 'text/html; charset=utf-8')
+            .send(renderNotFoundPaperHtml(baseHtml));
+          return;
+        }
+        res
+          .status(200)
+          .set('Content-Type', 'text/html; charset=utf-8')
+          .send(renderCanonicalPaperHtml(baseHtml, entry));
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+
+    app.get('/papers', async (_req, res, next) => {
+      try {
+        const baseHtml = await readBaseHtml();
+        res
+          .status(200)
+          .set('Content-Type', 'text/html; charset=utf-8')
+          .set('Cache-Control', 'public, max-age=1800')
+          .send(renderPapersIndexHtml(baseHtml));
+      } catch (err) {
+        next(err);
+      }
+    });
+
+    app.get('/papers/:board/:slug', async (req, res, next) => {
+      try {
+        const baseHtml = await readBaseHtml();
+        const entry = findCanonicalPaper(req.params.board, req.params.slug);
+        if (!entry) {
+          res
+            .status(404)
+            .set('Content-Type', 'text/html; charset=utf-8')
+            .set('Cache-Control', 'no-store')
+            .send(renderNotFoundPaperHtml(baseHtml));
+          return;
+        }
+        res
+          .status(200)
+          .set('Content-Type', 'text/html; charset=utf-8')
+          .set('Cache-Control', 'public, max-age=1800')
+          .send(renderCanonicalPaperHtml(baseHtml, entry));
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(express.static(distDir));
     app.get('/{*splat}', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

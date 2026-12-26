@@ -7,15 +7,93 @@
     <title>MarkMate — Past Paper Sharing &amp; AI Examiner Annotations</title>
     <meta
       name="description"
-      content="Share past papers across Cambridge, Edexcel, and major exam boards, extract PDFs to images, search live marking schemes, and generate AI examiner-annotated feedback."
+      content="Share past papers for Cambridge CAIE, Edexcel, OCR, IB, and WJEC, solve PDFs in-browser, and get red-ink AI examiner marks with annotated PDF exports."
     />
-    <meta property="og:title" content="MarkMate — Past Paper Sharing & AI Examiner Annotations" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#0f172a" />
+    <link rel="canonical" href="https://markmate.dev/" />
+    <meta property="og:site_name" content="MarkMate" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://markmate.dev/" />
+    <meta
+      property="og:title"
+      content="MarkMate — Past Paper Sharing & AI Examiner Annotations"
+    />
     <meta
       property="og:description"
-      content="Share past papers across Cambridge, Edexcel, and major exam boards, extract PDFs to images, search live marking schemes, and generate AI examiner-annotated feedback."
+      content="Share past papers for Cambridge CAIE, Edexcel, OCR, IB, and WJEC, solve PDFs in-browser, and get red-ink AI examiner marks with annotated PDF exports."
     />
-    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://markmate.dev/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1376" />
+    <meta property="og:image:height" content="768" />
+    <meta
+      property="og:image:alt"
+      content="MarkMate ruled exam sheet preview showing red-ink examiner ticks, M1 A1 margin codes, and a circled 18/20 score."
+    />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="MarkMate — Past Paper Sharing & AI Examiner Annotations"
+    />
+    <meta
+      name="twitter:description"
+      content="Share past papers for Cambridge CAIE, Edexcel, OCR, IB, and WJEC, solve PDFs in-browser, and get red-ink AI examiner marks with annotated PDF exports."
+    />
+    <meta name="twitter:image" content="https://markmate.dev/og-image.jpg" />
+    <meta
+      name="twitter:image:alt"
+      content="MarkMate ruled exam sheet preview showing red-ink examiner ticks, M1 A1 margin codes, and a circled 18/20 score."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "MarkMate",
+            "url": "https://markmate.dev/",
+            "email": "markmate@markmate.dev",
+            "logo": "https://markmate.dev/favicon.svg",
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "contactType": "customer support",
+              "email": "markmate@markmate.dev"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "name": "MarkMate",
+            "url": "https://markmate.dev/",
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "All",
+            "image": "https://markmate.dev/og-image.jpg",
+            "description": "Share past papers for Cambridge CAIE, Edexcel, OCR, IB, and WJEC, solve PDFs in-browser, and get red-ink AI examiner marks with annotated PDF exports.",
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "Free Tier",
+                "price": "0",
+                "priceCurrency": "USD",
+                "description": "150 monthly page-checking credits across 5 exam boards."
+              },
+              {
+                "@type": "Offer",
+                "name": "MarkMate Pro",
+                "price": "20",
+                "priceCurrency": "USD",
+                "description": "1,000 monthly page-checking credits (1 credit = 1 checked page)."
+              }
+            ]
+          },
+          {
+            "@type": "WebSite",
+            "name": "MarkMate",
+            "url": "https://markmate.dev/"
+          }
+        ]
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -42,6 +120,18 @@
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-blue-900 selection:text-white">
     <div id="root"></div>
+    <noscript>
+      <main>
+        <h1>MarkMate — Every past paper, marked like a real examiner</h1>
+        <p>
+          Share past papers across Cambridge CAIE, Edexcel, OCR, IB, and WJEC,
+          solve PDFs in-browser, and get red-ink AI examiner marks with
+          annotated PDF exports. Free Tier includes 150 monthly credits;
+          MarkMate Pro is $20/month for 1,000 credits.
+        </p>
+        <p>Contact: <a href="mailto:markmate@markmate.dev">markmate@markmate.dev</a></p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

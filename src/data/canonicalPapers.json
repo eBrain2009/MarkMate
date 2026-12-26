@@ -1,0 +1,247 @@
+[
+  {
+    "boardSlug": "edexcel-ial",
+    "boardName": "Edexcel",
+    "qualification": "Pearson Edexcel International A-Level (IAL)",
+    "subject": "Biology",
+    "unit": "Unit 1",
+    "paperCode": "WBI11/01",
+    "session": "Jan 2026",
+    "slug": "wbi11-01-jan-2026",
+    "totalMarks": 80,
+    "durationMinutes": 90,
+    "updatedAt": "2026-12-26",
+    "updatedLabel": "Updated: Dec 2026",
+    "overview": "Unit 1 covers biological molecules, cell transport, diet, cardiovascular health, and the lungs. Marks are commonly lost on vague comparative wording and missing quantitative links from data tables.",
+    "commonMistakes": [
+      "Naming a biological molecule without linking its structure to its function (for example, failing to tie hydrogen bonds between cellulose chains to tensile strength).",
+      "Forgetting to cite two pairs of contrasting data values when asked to 'compare' or 'describe the relationship' from a graph or table.",
+      "Confusing facilitated diffusion with active transport — always state whether ATP hydrolysis is required and whether movement is down or against a concentration gradient.",
+      "Using imprecise phrases like 'more surface area' instead of 'larger surface area to volume ratio' or 'shorter diffusion distance' in Fick's law explanations."
+    ],
+    "sixMarkerKeywords": [
+      "independent & dependent variables",
+      "controlled variables (temperature, volume, pH)",
+      "repeats & mean calculation",
+      "standard deviation / error bars overlap",
+      "correlation vs causation",
+      "Fick's law (surface area, thickness, gradient)"
+    ],
+    "workedGuidance": [
+      {
+        "topic": "6-Mark 'Evaluate / Comment' Data Questions",
+        "tip": "Structure your response in three short blocks: (1) state the apparent trend with two quoted values, (2) give at least two limitations (sample size, overlapping error bars, unstated confounding variables), and (3) finish with a cautious conclusion stating correlation does not prove causation."
+      },
+      {
+        "topic": "Biological Molecules Comparisons",
+        "tip": "Pair every structural feature with its consequence in the same sentence: alpha-glucose coiled compactly for dense energy storage vs beta-glucose flipped 180° forming straight chains linked by hydrogen bonds."
+      },
+      {
+        "topic": "Cardiovascular Risk & Study Design",
+        "tip": "Distinguish between longitudinal cohort studies and short-term trials, and explicitly mention lifestyle confounders such as age, diet, smoking status, or exercise levels."
+      }
+    ]
+  },
+  {
+    "boardSlug": "edexcel-ial",
+    "boardName": "Edexcel",
+    "qualification": "Pearson Edexcel International A-Level (IAL)",
+    "subject": "Physics",
+    "unit": "Unit 1",
+    "paperCode": "WPH11/01",
+    "session": "Jan 2026",
+    "slug": "wph11-01-jan-2026",
+    "totalMarks": 80,
+    "durationMinutes": 90,
+    "updatedAt": "2026-12-26",
+    "updatedLabel": "Updated: Dec 2026",
+    "overview": "Unit 1 assesses mechanics, kinematics, forces, energy, momentum, and materials. Easy method marks slip away from unit conversions, sign errors in vectors, and incomplete free-body diagrams.",
+    "commonMistakes": [
+      "Substituting km/h, cm, or grams directly into SUVAT or F = ma equations instead of converting to SI units (m/s, m, kg) before solving.",
+      "Dropping negative signs for opposing directions on displacement, velocity, or momentum recoil calculations.",
+      "Forgetting to resolve angled forces into perpendicular horizontal and vertical components before applying equilibrium conditions.",
+      "Mixing up stress, strain, and Young modulus units — strain is dimensionless, while stress and Young modulus are in Pa (N m^-2)."
+    ],
+    "sixMarkerKeywords": [
+      "resolve components (cos θ / sin θ)",
+      "net resultant force",
+      "conservation of momentum",
+      "work done = F × d cos θ",
+      "elastic limit vs yield point",
+      "SI units & significant figures"
+    ],
+    "workedGuidance": [
+      {
+        "topic": "Free-Body Diagrams & Newton's Third Law",
+        "tip": "Label each arrow with both the force type and the object exerting it. Remember Newton's third-law pairs always act on two different bodies, are the same type of force, and point in opposite directions."
+      },
+      {
+        "topic": "Projectile Motion Setup",
+        "tip": "Write two separate SUVAT columns immediately — horizontal (a = 0, constant velocity) and vertical (a = -9.81 m s^-2) — linked only by time t."
+      },
+      {
+        "topic": "Materials & Stress-Strain Graphs",
+        "tip": "State clearly that the Young modulus is the gradient of the linear elastic region only, and the area under a force-extension graph gives elastic strain energy stored."
+      }
+    ]
+  },
+  {
+    "boardSlug": "edexcel-ial",
+    "boardName": "Edexcel",
+    "qualification": "Pearson Edexcel International A-Level (IAL)",
+    "subject": "Chemistry",
+    "unit": "Unit 1",
+    "paperCode": "WCH11/01",
+    "session": "Jan 2026",
+    "slug": "wch11-01-jan-2026",
+    "totalMarks": 80,
+    "durationMinutes": 90,
+    "updatedAt": "2026-12-26",
+    "updatedLabel": "Updated: Dec 2026",
+    "overview": "Unit 1 focuses on formulae, atomic structure, bonding, periodicity, and introductory alkanes/alkenes. Students regularly lose marks through omitted state symbols, unclear electrostatic wording, and rounding too early.",
+    "commonMistakes": [
+      "Writing 'stronger intermolecular forces' without specifying the exact type (London forces, permanent dipole-dipole, or hydrogen bonds) and explaining what causes the difference.",
+      "Rounding molar masses or moles mid-calculation instead of carrying full calculator precision to the final answer.",
+      "Leaving off state symbols in ionization energy equations or omitting the +1 charge on the gaseous ion formed.",
+      "Drawing curly arrows starting from a positive atom or empty space rather than from a lone pair or covalent bond."
+    ],
+    "sixMarkerKeywords": [
+      "nuclear charge & shielding",
+      "atomic radius",
+      "electrostatic attraction",
+      "London dispersion forces",
+      "lone pair–bond pair repulsion",
+      "gaseous state symbols (g)"
+    ],
+    "workedGuidance": [
+      {
+        "topic": "First Ionization Energy Trends",
+        "tip": "Always anchor explanations in three factors: nuclear charge (number of protons), distance from nucleus (atomic radius), and shielding by inner shells — then link to energy required to remove an outer electron."
+      },
+      {
+        "topic": "Shapes of Molecules (VSEPR)",
+        "tip": "Count both bonding pairs and lone pairs around the central atom, state that electron pairs repel to be as far apart as possible, and specify bond angle reductions (~2.5° per lone pair)."
+      },
+      {
+        "topic": "Empirical Formula & Titration Calculations",
+        "tip": "Show every intermediate ratio cleanly before rounding to the nearest small integer; if a ratio ends in .33 or .5, multiply all elements by 3 or 2 rather than rounding away."
+      }
+    ]
+  },
+  {
+    "boardSlug": "edexcel-ial",
+    "boardName": "Edexcel",
+    "qualification": "Pearson Edexcel International A-Level (IAL)",
+    "subject": "Mathematics",
+    "unit": "Pure 1",
+    "paperCode": "WMA11/01",
+    "session": "Jan 2026",
+    "slug": "wma11-01-jan-2026",
+    "totalMarks": 75,
+    "durationMinutes": 90,
+    "updatedAt": "2026-12-26",
+    "updatedLabel": "Updated: Dec 2026",
+    "overview": "Pure Mathematics 1 covers algebra, quadratics, coordinate geometry, differentiation, integration, and basic trigonometry. Most dropped marks are avoidable accuracy (A1) losses from missing constants, signs, or exact-form instructions.",
+    "commonMistakes": [
+      "Omitting '+ c' after indefinite integration, which forfeits the final accuracy mark even when every term is integrated correctly.",
+      "Writing decimal approximations when the question explicitly requests an exact value (surd, fraction, or multiple of π).",
+      "Forgetting to check both positive and negative roots when taking square roots of quadratic equations.",
+      "Expanding negative brackets carelessly in algebra or missing vertical/horizontal asymptote labels on curve sketches."
+    ],
+    "sixMarkerKeywords": [
+      "discriminant b² − 4ac",
+      "gradient m₁·m₂ = −1",
+      "constant of integration + c",
+      "exact surd / fraction form",
+      "domain & range inequality",
+      "axis intercepts & asymptotes"
+    ],
+    "workedGuidance": [
+      {
+        "topic": "Coordinate Geometry & Tangents/Normals",
+        "tip": "Find the gradient first, verify whether the line asked for is a tangent (m) or normal (-1/m), and substitute the exact point (x₁, y₁) into y - y₁ = m(x - x₁) before rearranging to ax + by + c = 0."
+      },
+      {
+        "topic": "Curve Sketching Checkpoints",
+        "tip": "Label every x-intercept, y-intercept, turning point, and dashed asymptote equation clearly; verify graph shape at extreme positive and negative x values."
+      },
+      {
+        "topic": "Indices & Fractional Powers",
+        "tip": "Rewrite roots and reciprocal terms as fractional/negative powers on line 1 before differentiating or integrating so power-rule exponents remain unambiguous."
+      }
+    ]
+  },
+  {
+    "boardSlug": "edexcel-ial",
+    "boardName": "Edexcel",
+    "qualification": "Pearson Edexcel International A-Level (IAL)",
+    "subject": "Mathematics",
+    "unit": "Pure 2",
+    "paperCode": "WMA12/01",
+    "session": "Jan 2026",
+    "slug": "wma12-01-jan-2026",
+    "totalMarks": 75,
+    "durationMinutes": 90,
+    "updatedAt": "2026-12-26",
+    "updatedLabel": "Updated: Dec 2026",
+    "overview": "Pure Mathematics 2 covers algebraic proof, sequences and series, exponentials and logarithms, circles, trigonometric identities, and definite integration. Method marks reward clear substitution steps and explicit interval checks.",
+    "commonMistakes": [
+      "Dropping valid secondary solutions inside a given interval (for example, 0° ≤ θ < 360°) when solving trigonometric equations in sin, cos, or tan.",
+      "Applying logarithm rules incorrectly — remembering log(a + b) cannot be split, whereas log(ab) = log a + log b.",
+      "Forgetting to check both the negative and positive cases or boundary points in proof by exhaustion or counter-example.",
+      "Using the wrong formula for the sum of a finite geometric series or forgetting |r| < 1 when applying the sum to infinity."
+    ],
+    "sixMarkerKeywords": [
+      "factor & remainder theorem",
+      "complete the square (circle centre)",
+      "sum to infinity |r| < 1",
+      "trapezium rule strips & ordinates",
+      "log laws & exact form",
+      "CAST / principal angle interval"
+    ],
+    "workedGuidance": [
+      {
+        "topic": "Trigonometric Equations in a Fixed Domain",
+        "tip": "Convert the interval for any transformed angle (like 2θ - 30°) before taking inverse trig functions, list every solution in that expanded range, and undo the transformation last."
+      },
+      {
+        "topic": "Circles & Tangents",
+        "tip": "Group x and y terms and complete the square cleanly to extract exact centre (a, b) and radius r; remember the radius to the point of tangency is perpendicular to the tangent."
+      },
+      {
+        "topic": "Binomial Expansion",
+        "tip": "Include the sign and coefficient inside parentheses — e.g. (-2x)² = +4x² — and double-check nCr coefficients against your calculator."
+      }
+    ]
+  },
+  {
+    "boardSlug": "edexcel-ial",
+    "boardName": "Edexcel",
+    "qualification": "Pearson Edexcel International A-Level (IAL)",
+    "subject": "Biology",
+    "unit": "Unit 2",
+    "paperCode": "WBI12/01",
+    "session": "Jan 2026",
+    "slug": "wbi12-01-jan-2026",
+    "totalMarks": 80,
+    "durationMinutes": 90,
+    "updatedAt": "2026-12-26",
+    "updatedLabel": "Updated: Dec 2026",
+    "overview": "Unit 2 explores cell ultrastructure, mitosis and meiosis, plant structure, biodiversity, and natural selection. Examiners reward accurate terminology for organelle roles, gene flow, and ethical/conservation trade-offs.",
+    "commonMistakes": [
+      "Saying meiosis produces 'different genes' instead of 'different combinations of alleles' through crossing over and independent assortment.",
+      "Confusing xylem and phloem adaptations — mention lignified walls, dead hollow lumen, and pits specifically for xylem water transport.",
+      "Describing antibiotic resistance or natural selection as organisms 'adapting in order to survive' rather than random mutation followed by selection pressure.",
+      "Omitting the unit or forgetting to divide by total area/number when calculating biodiversity indices."
+    ],
+    "sixMarkerKeywords": [
+      "allele frequency & selection pressure",
+      "crossing over & independent assortment",
+      "rough ER vs Golgi modification",
+      "xylem lignin & cohesion-tension",
+      "seed banks & captive breeding",
+      "heterozygosity index"
+    ],
+    "workedGuidance": []
+  }
+]

@@ -17,6 +17,11 @@ import {
 } from '../services/firestoreService';
 import type { SubscriptionState } from '../types';
 import { parseApiJsonResponse } from '../utils/apiResponse';
+import {
+  getStoredReferral,
+  sanitizeDiscountCode,
+  sanitizeReferralSlug,
+} from '../utils/referral';
 import { InkCircle, InkHighlight, InkUnderline, MessyNote } from './HandMarks';
 import {
   COST_PER_CREDIT_USD,
@@ -73,6 +78,8 @@ export function SubscriptionView({
     sessionId: string;
   } | null>(null);
   const [portalLink, setPortalLink] = useState<string | null>(null);
+  const [promoInput, setPromoInput] = useState('');
+  const [storedRef] = useState<string | null>(() => getStoredReferral());
 
   const remaining = getRemainingChecks(subscription);
   const usagePct = getUsagePercent(subscription);
@@ -90,6 +97,8 @@ export function SubscriptionView({
     setProcessing(true);
     try {
       const idToken = await user.getIdToken();
+      const discountCode = sanitizeDiscountCode(promoInput);
+      const referredBy = storedRef || sanitizeReferralSlug(promoInput);
       const res = await fetch('/api/payments/dodo/checkout', {
         method: 'POST',
         credentials: 'same-origin',
@@ -97,6 +106,10 @@ export function SubscriptionView({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
+        body: JSON.stringify({
+          ...(referredBy ? { referredBy } : {}),
+          ...(discountCode ? { discountCode } : {}),
+        }),
       });
       const payload = await parseApiJsonResponse<{
         checkoutUrl?: string;
@@ -601,6 +614,34 @@ export function SubscriptionView({
               </div>
             ) : (
               <>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="dodo-promo-input"
+                    className="block text-[11px] font-medium text-slate-600"
+                  >
+                    Creator or promo code <span className="text-slate-400">(optional)</span>
+                  </label>
+                  <input
+                    id="dodo-promo-input"
+                    type="text"
+                    value={promoInput}
+                    onChange={(e) => setPromoInput(e.target.value)}
+                    placeholder="e.g. YOUTUBE10"
+                    maxLength={32}
+                    disabled={processing}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono uppercase tracking-wide text-slate-900 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                  />
+                  {storedRef && (
+                    <p className="text-[11px] text-emerald-700">
+                      Creator referral linked:{' '}
+                      <span className="font-mono font-semibold">{storedRef}</span>
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-500">
+                    Discount codes can also be entered directly on the Dodo checkout screen.
+                  </p>
+                </div>
+
                 <button
                   type="button"
                   disabled={processing || verifying}

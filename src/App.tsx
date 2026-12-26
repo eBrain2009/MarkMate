@@ -7,6 +7,7 @@ import { LandingPage } from './components/LandingPage';
 import { LegalPagesView } from './components/LegalPagesView';
 import { LibraryView } from './components/LibraryView';
 import { MarkMateMark } from './components/MarkMateLogo';
+import { PaperSeoPage } from './components/PaperSeoPage';
 import { PaperWorkspaceView } from './components/PaperWorkspaceView';
 import { ProfileView } from './components/ProfileView';
 import { ReportPaperModal } from './components/ReportPaperModal';
@@ -64,6 +65,9 @@ import {
   parseAppRoute,
   type LegalPageId,
 } from './utils/routing';
+import { findCanonicalPaper } from './utils/canonicalPapers';
+import { captureReferralFromUrl } from './utils/referral';
+import { applyDocumentSeo, buildRouteSeoMeta } from './utils/seo';
 import {
   applyThemeToDocument,
   getInitialBrowserTheme,
@@ -121,9 +125,25 @@ export default function App() {
   const [legalPage, setLegalPage] = useState<LegalPageId | null>(
     initialRoute.kind === 'legal' ? initialRoute.page : null
   );
+  const [paperSeoRoute, setPaperSeoRoute] = useState<
+    | { kind: 'index' }
+    | { kind: 'detail'; board: string; slug: string }
+    | null
+  >(
+    initialRoute.kind === 'papersIndex'
+      ? { kind: 'index' }
+      : initialRoute.kind === 'paperSeo'
+        ? { kind: 'detail', board: initialRoute.board, slug: initialRoute.slug }
+        : null
+  );
   const [reportingPaper, setReportingPaper] = useState<PastPaper | null>(null);
   const [verificationTick, setVerificationTick] = useState(0);
   const [theme, setTheme] = useState<ThemeMode>(getInitialBrowserTheme);
+
+  // Capture first-touch creator/YouTube referral (?ref=<slug>) anywhere on the site
+  useEffect(() => {
+    captureReferralFromUrl();
+  }, []);
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -380,8 +400,16 @@ export default function App() {
       isPoppingHistoryRef.current = true;
       if (route.kind === 'legal') {
         setLegalPage(route.page);
+        setPaperSeoRoute(null);
+      } else if (route.kind === 'papersIndex') {
+        setLegalPage(null);
+        setPaperSeoRoute({ kind: 'index' });
+      } else if (route.kind === 'paperSeo') {
+        setLegalPage(null);
+        setPaperSeoRoute({ kind: 'detail', board: route.board, slug: route.slug });
       } else {
         setLegalPage(null);
+        setPaperSeoRoute(null);
         if (route.kind === 'home') {
           if (user?.emailVerified) {
             setExplorePublic(true);
@@ -429,28 +457,37 @@ export default function App() {
 
     const targetPath = legalPage
       ? buildAppPath({ kind: 'legal', page: legalPage })
-      : inWorkspace
-        ? buildWorkspacePath(activeTab, {
-            paperId: selectedPaperId,
-            profileUid: selectedProfileUid,
-            currentUserUid: user?.emailVerified ? user.uid : null,
-          })
-        : buildAppPath(
-            unauthView === 'auth'
-              ? { kind: 'auth', mode: authInitialMode }
-              : { kind: 'home' }
-          );
+      : paperSeoRoute?.kind === 'index'
+        ? buildAppPath({ kind: 'papersIndex' })
+        : paperSeoRoute?.kind === 'detail'
+          ? buildAppPath({
+              kind: 'paperSeo',
+              board: paperSeoRoute.board,
+              slug: paperSeoRoute.slug,
+            })
+          : inWorkspace
+            ? buildWorkspacePath(activeTab, {
+                paperId: selectedPaperId,
+                profileUid: selectedProfileUid,
+                currentUserUid: user?.emailVerified ? user.uid : null,
+              })
+            : buildAppPath(
+                unauthView === 'auth'
+                  ? { kind: 'auth', mode: authInitialMode }
+                  : { kind: 'home' }
+              );
 
     if (window.location.pathname !== targetPath) {
       const nextUrl =
         targetPath === '/library' && search.includes('browse=1')
           ? targetPath
-          : `${targetPath}${window.location.pathname === '/' && !inWorkspace && !legalPage ? search : ''}`;
+          : `${targetPath}${window.location.pathname === '/' && !inWorkspace && !legalPage && !paperSeoRoute ? search : ''}`;
       window.history.pushState({}, '', nextUrl);
     }
   }, [
     authReady,
     legalPage,
+    paperSeoRoute,
     inWorkspace,
     activeTab,
     selectedPaperId,
@@ -655,6 +692,50 @@ export default function App() {
     [papers, selectedPaperId]
   );
 
+  const activeCanonicalPaper = useMemo(
+    () =>
+      paperSeoRoute?.kind === 'detail'
+        ? findCanonicalPaper(paperSeoRoute.board, paperSeoRoute.slug)
+        : null,
+    [paperSeoRoute]
+  );
+
+  // Sync dynamic document title, description, canonical, robots & social meta tags per route
+  useEffect(() => {
+    const profileName = selectedProfileUid
+      ? ownerProfilesByUid[selectedProfileUid]?.displayName ??
+        (user?.uid === selectedProfileUid ? currentProfile?.displayName : null)
+      : null;
+
+    applyDocumentSeo(
+      buildRouteSeoMeta({
+        inWorkspace,
+        legalPage,
+        papersView: paperSeoRoute?.kind ?? null,
+        canonicalPaper: activeCanonicalPaper,
+        unauthView,
+        authMode: authInitialMode,
+        activeTab,
+        selectedPaper,
+        selectedProfileName: profileName,
+        selectedProfileUid,
+      })
+    );
+  }, [
+    inWorkspace,
+    legalPage,
+    paperSeoRoute,
+    activeCanonicalPaper,
+    unauthView,
+    authInitialMode,
+    activeTab,
+    selectedPaper,
+    selectedProfileUid,
+    ownerProfilesByUid,
+    currentProfile,
+    user,
+  ]);
+
   function handleOpenPaper(paperId: string, focusComments = false) {
     setSelectedPaperId(paperId);
     setStudioStartInPicker(false);
@@ -806,6 +887,46 @@ export default function App() {
     );
   }
 
+  if (paperSeoRoute) {
+    return (
+      <PaperSeoPage
+        paper={activeCanonicalPaper}
+        isIndex={paperSeoRoute.kind === 'index'}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onBackHome={() => {
+          setPaperSeoRoute(null);
+          setExplorePublic(false);
+          setUnauthView('landing');
+        }}
+        onOpenPapersIndex={() => setPaperSeoRoute({ kind: 'index' })}
+        onSelectPaper={(board, slug) =>
+          setPaperSeoRoute({ kind: 'detail', board, slug })
+        }
+        onStartCheckPdf={() => {
+          setPaperSeoRoute(null);
+          setStudioStartInPicker(true);
+          setOpenPickerNonce((n) => n + 1);
+          setActiveTab('studio');
+          setExplorePublic(true);
+        }}
+        onOpenLibrary={() => {
+          setPaperSeoRoute(null);
+          setActiveTab('library');
+          setExplorePublic(true);
+        }}
+        onOpenLegalPage={(page) => {
+          setPaperSeoRoute(null);
+          setLegalPage(page);
+        }}
+        onSignIn={() => {
+          setPaperSeoRoute(null);
+          openAuth('signin');
+        }}
+      />
+    );
+  }
+
   // Show LandingPage by default when signed out; open AuthPage for Sign In / Sign Up or email verification
   if (!inWorkspace) {
     if (unauthView === 'landing' && !(user && !user.emailVerified)) {
@@ -815,6 +936,10 @@ export default function App() {
           onStartFree={() => openAuth('signup')}
           onBrowseLibrary={() => setExplorePublic(true)}
           onOpenLegalPage={setLegalPage}
+          onOpenPapersIndex={() => setPaperSeoRoute({ kind: 'index' })}
+          onOpenPaperGuide={(board, slug) =>
+            setPaperSeoRoute({ kind: 'detail', board, slug })
+          }
           theme={theme}
           onToggleTheme={handleToggleTheme}
         />

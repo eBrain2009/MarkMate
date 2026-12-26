@@ -1,5 +1,5 @@
-export const SUPPORT_EMAIL_PLACEHOLDER = 'support@markmate.dev';
-export const COPYRIGHT_EMAIL_PLACEHOLDER = 'support@markmate.dev';
+export const SUPPORT_EMAIL_PLACEHOLDER = 'markmate@markmate.dev';
+export const COPYRIGHT_EMAIL_PLACEHOLDER = 'markmate@markmate.dev';
 export const COUNTRY_PLACEHOLDER = 'Saudi Arabia';
 
 export const NON_AFFILIATION_DISCLAIMER =

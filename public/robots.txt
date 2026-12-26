@@ -1,0 +1,16 @@
+User-agent: *
+Allow: /
+Allow: /papers
+Allow: /papers/
+Allow: /library
+Allow: /plan
+Allow: /terms
+Allow: /privacy
+Allow: /dmca
+Allow: /refunds
+Disallow: /api/
+Disallow: /signin
+Disallow: /signup
+Disallow: /history
+
+Sitemap: https://markmate.dev/sitemap.xml

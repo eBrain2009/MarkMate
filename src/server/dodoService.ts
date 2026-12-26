@@ -121,12 +121,25 @@ export async function createDodoProCheckout(params: {
   name?: string;
   returnUrl: string;
   cancelUrl: string;
+  referredBy?: string;
+  discountCode?: string;
 }): Promise<{ checkoutUrl: string; sessionId: string }> {
   const productId = getDodoProductId();
   if (!productId) {
     throw new Error(
       'DODO_PRO_PRODUCT_ID is not configured. Set your $20/mo MarkMate Pro product ID in Settings > Secrets.'
     );
+  }
+
+  const metadata: Record<string, string> = {
+    firebase_uid: params.uid,
+    plan_id: 'pro_20',
+  };
+  if (params.referredBy) {
+    metadata.referred_by = params.referredBy;
+  }
+  if (params.discountCode) {
+    metadata.promo_code = params.discountCode;
   }
 
   const session = await withDodoClientFallback((client) =>
@@ -141,10 +154,11 @@ export async function createDodoProCheckout(params: {
         email: params.email,
         name: params.name || 'MarkMate Member',
       },
-      metadata: {
-        firebase_uid: params.uid,
-        plan_id: 'pro_20',
+      metadata,
+      feature_flags: {
+        allow_discount_code: true,
       },
+      ...(params.discountCode ? { discount_code: params.discountCode } : {}),
       return_url: params.returnUrl,
       cancel_url: params.cancelUrl,
     })
