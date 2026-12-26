@@ -44,6 +44,9 @@ import {
 import {
   handleCloudflareDataRequest,
   persistProActivationToD1,
+  recordCheckReservationLedgerInD1,
+  refundUserCheckCreditsInD1,
+  reserveUserCheckCreditsInD1,
 } from './cloudflareDataApi.ts';
 import { sanitizeDiscountCode, sanitizeReferralSlug } from './referral.ts';
 
@@ -1357,6 +1360,24 @@ export async function handleEdgeApiRequest(
     const aiModelPreference: AiModelPreference =
       body.aiModelPreference === 'deepseek-free' ? 'deepseek-free' : 'auto-free';
 
+    let reservedCount = 0;
+    let checksUsed: number | undefined;
+    if (env.DB) {
+      const reserved = await reserveUserCheckCreditsInD1(
+        env.DB,
+        verifiedUser,
+        validPages.length
+      );
+      if (!reserved.ok) {
+        return jsonResponse(
+          { error: reserved.error, code: 'OUT_OF_CREDITS' },
+          402
+        );
+      }
+      reservedCount = validPages.length;
+      checksUsed = reserved.checksUsed;
+    }
+
     try {
       const pageResults = await annotatePaperPageBatch({
         paper: paperStub,
@@ -1366,8 +1387,64 @@ export async function handleEdgeApiRequest(
         aiModelPreference,
         env,
       });
-      return jsonResponse({ pageResults });
+
+      const returnedCount = Array.isArray(pageResults) ? pageResults.length : 0;
+      if (env.DB && reservedCount > 0) {
+        if (returnedCount < reservedCount) {
+          const refundCount = reservedCount - returnedCount;
+          await refundUserCheckCreditsInD1(env.DB, verifiedUser.uid, refundCount);
+          if (typeof checksUsed === 'number') {
+            checksUsed = Math.max(0, checksUsed - refundCount);
+          }
+        }
+      }
+
+      if (returnedCount === 0) {
+        return jsonResponse(
+          { error: 'Examiner returned no valid page results. Credit refunded.' },
+          502
+        );
+      }
+
+      const reservationIds: Record<number, string> = {};
+      if (env.DB) {
+        for (const r of pageResults) {
+          try {
+            const rid = await recordCheckReservationLedgerInD1(env.DB, {
+              userUid: verifiedUser.uid,
+              paperId: paperStub.id,
+              paperTitle: paperStub.title,
+              board: paperStub.board,
+              paperCode: paperStub.paperCode,
+              pageNumber: r.pageNumber,
+              scoreAwarded: r.pageScoreAwarded,
+              scoreTotal: r.pageScoreTotal,
+            });
+            reservationIds[r.pageNumber] = rid;
+          } catch {
+            // Non-fatal: saveChecks will atomically reserve if ledger write failed
+          }
+        }
+      }
+
+      return jsonResponse({
+        pageResults,
+        ...(env.DB
+          ? {
+              reservationIds,
+              creditsCharged: returnedCount,
+              checksUsed,
+            }
+          : {}),
+      });
     } catch (err) {
+      if (env.DB && reservedCount > 0) {
+        try {
+          await refundUserCheckCreditsInD1(env.DB, verifiedUser.uid, reservedCount);
+        } catch {
+          // Best-effort refund
+        }
+      }
       const { status, message } = classifySafeApiError(
         err,
         'Examiner check failed on this batch. Please try again.'
@@ -1424,6 +1501,24 @@ export async function handleEdgeApiRequest(
 
     const ocrLayout = sanitizeOcrLayout(body.ocrLayout);
 
+    let reservedSingle = false;
+    let checksUsedSingle: number | undefined;
+    if (env.DB) {
+      const reserved = await reserveUserCheckCreditsInD1(
+        env.DB,
+        verifiedUser,
+        1
+      );
+      if (!reserved.ok) {
+        return jsonResponse(
+          { error: reserved.error, code: 'OUT_OF_CREDITS' },
+          402
+        );
+      }
+      reservedSingle = true;
+      checksUsedSingle = reserved.checksUsed;
+    }
+
     try {
       const result = await runExaminerCheckWithWebSearch({
         paper: paperStub,
@@ -1434,8 +1529,43 @@ export async function handleEdgeApiRequest(
         aiModelPreference,
         env,
       });
-      return jsonResponse(result);
+
+      let reservationId: string | undefined;
+      if (env.DB && reservedSingle) {
+        try {
+          reservationId = await recordCheckReservationLedgerInD1(env.DB, {
+            userUid: verifiedUser.uid,
+            paperId: paperStub.id,
+            paperTitle: paperStub.title,
+            board: paperStub.board,
+            paperCode: paperStub.paperCode,
+            pageNumber,
+            scoreAwarded: result.pageScoreAwarded,
+            scoreTotal: result.pageScoreTotal,
+          });
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      return jsonResponse({
+        ...result,
+        ...(env.DB
+          ? {
+              reservationId,
+              creditsCharged: 1,
+              checksUsed: checksUsedSingle,
+            }
+          : {}),
+      });
     } catch (err) {
+      if (env.DB && reservedSingle) {
+        try {
+          await refundUserCheckCreditsInD1(env.DB, verifiedUser.uid, 1);
+        } catch {
+          // Best-effort refund
+        }
+      }
       const { status, message } = classifySafeApiError(
         err,
         'Examiner check failed. Please try again.'

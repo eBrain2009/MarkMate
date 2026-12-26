@@ -29,7 +29,6 @@ import {
   addPaperComment,
   deletePaperComment,
   saveExaminerCheckToFirestore,
-  saveFullPaperExaminerCheckToFirestore,
   subscribePaperComments,
   subscribePaperLikes,
 } from '../services/firestoreService';
@@ -45,7 +44,6 @@ import type {
 } from '../types';
 import { renderExaminerAnnotatedImage } from '../utils/examinerCanvas';
 import {
-  ApiGatewayHtmlError,
   isFatalAuthOrConfigClientError,
   parseApiJsonResponse,
 } from '../utils/apiResponse';
@@ -55,6 +53,14 @@ import {
   computePaperTotals,
   isPageEvaluated,
 } from '../utils/pdfExport';
+import {
+  CHECK_CONCURRENCY,
+  isAbortError,
+  isOutOfCreditsError,
+  runSequentialFetchParallelCheckQueue,
+  summarizePageQueue,
+  type PageQueueEntry,
+} from '../utils/checkQueue';
 import { extractPageOcrLayout } from '../utils/ocrExtractor';
 import { countGroundedAnnotations } from '../utils/ocrGrounding';
 import {
@@ -219,6 +225,22 @@ export function StudioView({
     current: number;
     total: number;
   } | null>(null);
+  const [pageQueueMap, setPageQueueMap] = useState<Record<number, PageQueueEntry>>({});
+  const [queueRunSummary, setQueueRunSummary] = useState<{
+    cancelled?: boolean;
+    outOfCredits?: boolean;
+    completedCount: number;
+    failedPageNumbers: number[];
+    totalPages: number;
+  } | null>(null);
+  const checkAbortRef = useRef<AbortController | null>(null);
+  const livePaperRef = useRef<PastPaper | null>(paper);
+  const cachedSchemeRef = useRef<{
+    paperId: string;
+    summary: string;
+    sources: MarkingSchemeSource[];
+  } | null>(null);
+  livePaperRef.current = paper;
   const [showExportModal, setShowExportModal] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [emailOnCheck, setEmailOnCheck] = useState<boolean>(() => {
@@ -278,7 +300,16 @@ export function StudioView({
     setCommentError(null);
     setFocusExpanded(false);
     setInspectorTab('breakdown');
+    setPageQueueMap({});
+    setQueueRunSummary(null);
   }, [paper?.id]);
+
+  // Abort any in-flight checking pool if the Studio view unmounts
+  useEffect(() => {
+    return () => {
+      checkAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!emailRecipient && user?.email) {
@@ -559,7 +590,15 @@ export function StudioView({
     }
   }
 
-  async function handleRunFullPaperCheck() {
+  function handleCancelCheck() {
+    if (!checkAbortRef.current) return;
+    checkAbortRef.current.abort();
+    setCheckProgress((prev) =>
+      prev ? { ...prev, stage: 'Cancelling queued and in-progress checks...' } : prev
+    );
+  }
+
+  async function handleRunFullPaperCheck(onlyPageNumbers?: number[]) {
     if (!paper || sortedPages.length === 0) return;
     setErrorMsg(null);
     setEmailNotice(null);
@@ -569,16 +608,28 @@ export function StudioView({
       return;
     }
 
-    if (!fullPdfQuota.allowed) {
-      setErrorMsg(fullPdfQuota.reason ?? 'Insufficient credits for this check.');
+    const isRetryRun = Array.isArray(onlyPageNumbers) && onlyPageNumbers.length > 0;
+    const requestedCount = isRetryRun ? onlyPageNumbers.length : sortedPages.length;
+    const runQuota = canRunPaperCheck(subscription, {
+      pageCount: Math.max(1, requestedCount),
+    });
+    if (!runQuota.allowed) {
+      setErrorMsg(runQuota.reason ?? 'Insufficient credits for this check.');
       return;
     }
 
+    const abortController = new AbortController();
+    checkAbortRef.current = abortController;
+    const signal = abortController.signal;
+
     setChecking(true);
+    setQueueRunSummary(null);
     setCheckProgress({
-      stage: 'Preparing marking scheme & checking sources...',
+      stage: isRetryRun
+        ? `Retrying ${requestedCount} failed ${requestedCount === 1 ? 'page' : 'pages'}...`
+        : 'Preparing marking scheme & checking sources...',
       current: 0,
-      total: sortedPages.length,
+      total: requestedCount,
     });
 
     try {
@@ -590,7 +641,7 @@ export function StudioView({
         setCheckProgress({
           stage: 'Saving worksheet pages to your library...',
           current: 0,
-          total: sortedPages.length,
+          total: requestedCount,
         });
         const persisted = await onEnsureSavedPaper();
         if (!persisted) {
@@ -599,9 +650,34 @@ export function StudioView({
         targetPaper = persisted;
       }
 
+      livePaperRef.current = targetPaper;
       const targetSortedPages = [...targetPaper.pages].sort(
         (a, b) => a.pageNumber - b.pageNumber
       );
+      const selectedPages = isRetryRun
+        ? targetSortedPages.filter((p) => onlyPageNumbers.includes(p.pageNumber))
+        : targetSortedPages;
+
+      if (selectedPages.length === 0) {
+        return;
+      }
+
+      const initialMap: Record<number, PageQueueEntry> = {};
+      if (isRetryRun) {
+        for (const p of targetSortedPages) {
+          if (onlyPageNumbers.includes(p.pageNumber)) {
+            initialMap[p.pageNumber] = { pageNumber: p.pageNumber, status: 'queued' };
+          } else if (pageQueueMap[p.pageNumber]) {
+            initialMap[p.pageNumber] = pageQueueMap[p.pageNumber];
+          }
+        }
+      } else {
+        for (const p of selectedPages) {
+          initialMap[p.pageNumber] = { pageNumber: p.pageNumber, status: 'queued' };
+        }
+      }
+      setPageQueueMap(initialMap);
+
       const idToken = await user.getIdToken();
       const paperMeta = {
         id: targetPaper.id,
@@ -615,59 +691,103 @@ export function StudioView({
         isCommunityShared: targetPaper.isCommunityShared,
       };
 
-      const sampleImages = await Promise.all(
-        targetSortedPages
-          .slice(0, 2)
-          .map((p) => rasterizeImageToAiJpegDataUrl(p.originalImageUrl, 860))
-      );
-
+      // Step 1: Reuse cached mark scheme on retries, otherwise fetch/generate once
       let markSchemeSummary = '';
       let markSchemeSources: MarkingSchemeSource[] = [];
       let usedModelKnowledgeFallback = false;
 
-      try {
-        const schemeRes = await fetch('/api/examiner/mark-scheme', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            paper: paperMeta,
-            sampleImages,
-            focusNote: focusNote.trim() || undefined,
-          }),
-        });
-
-        const schemePayload = await parseApiJsonResponse<{
-          markSchemeSummary?: string;
-          markSchemeSources?: MarkingSchemeSource[];
-          groundingMode?: 'web' | 'model-knowledge';
-          error?: string;
-        }>(schemeRes, 'Failed to generate AI marking scheme');
-
-        if (!schemePayload.markSchemeSummary) {
-          throw new Error(
-            schemePayload.error ?? 'Failed to generate AI marking scheme.'
+      if (
+        isRetryRun &&
+        cachedSchemeRef.current &&
+        cachedSchemeRef.current.paperId === targetPaper.id &&
+        cachedSchemeRef.current.summary
+      ) {
+        markSchemeSummary = cachedSchemeRef.current.summary;
+        markSchemeSources = cachedSchemeRef.current.sources;
+      } else if (isRetryRun && targetPaper.markSchemeSummary) {
+        markSchemeSummary = targetPaper.markSchemeSummary;
+        markSchemeSources = targetPaper.markSchemeSources ?? [];
+      } else {
+        const sampleImages: string[] = [];
+        for (const samplePage of selectedPages.slice(0, 2)) {
+          if (signal.aborted) break;
+          sampleImages.push(
+            await rasterizeImageToAiJpegDataUrl(samplePage.originalImageUrl, 860)
           );
         }
 
-        markSchemeSummary = schemePayload.markSchemeSummary;
-        markSchemeSources = schemePayload.markSchemeSources ?? [];
-        usedModelKnowledgeFallback =
-          schemePayload.groundingMode === 'model-knowledge' &&
-          markSchemeSources.length === 0;
-      } catch (schemeErr) {
-        if (isFatalAuthOrConfigClientError(schemeErr)) {
-          throw schemeErr;
+        if (signal.aborted) {
+          setQueueRunSummary({
+            cancelled: true,
+            completedCount: 0,
+            failedPageNumbers: [],
+            totalPages: selectedPages.length,
+          });
+          return;
         }
-        markSchemeSummary = buildModelKnowledgeFallbackScheme(
-          targetPaper,
-          focusNote
-        );
-        markSchemeSources = [];
-        usedModelKnowledgeFallback = true;
+
+        try {
+          const schemeRes = await fetch('/api/examiner/mark-scheme', {
+            method: 'POST',
+            credentials: 'same-origin',
+            signal,
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              paper: paperMeta,
+              sampleImages,
+              focusNote: focusNote.trim() || undefined,
+            }),
+          });
+
+          const schemePayload = await parseApiJsonResponse<{
+            markSchemeSummary?: string;
+            markSchemeSources?: MarkingSchemeSource[];
+            groundingMode?: 'web' | 'model-knowledge';
+            error?: string;
+          }>(schemeRes, 'Failed to generate AI marking scheme');
+
+          if (!schemePayload.markSchemeSummary) {
+            throw new Error(
+              schemePayload.error ?? 'Failed to generate AI marking scheme.'
+            );
+          }
+
+          markSchemeSummary = schemePayload.markSchemeSummary;
+          markSchemeSources = schemePayload.markSchemeSources ?? [];
+          usedModelKnowledgeFallback =
+            schemePayload.groundingMode === 'model-knowledge' &&
+            markSchemeSources.length === 0;
+        } catch (schemeErr) {
+          if (isAbortError(schemeErr) || signal.aborted) {
+            setQueueRunSummary({
+              cancelled: true,
+              completedCount: 0,
+              failedPageNumbers: [],
+              totalPages: selectedPages.length,
+            });
+            return;
+          }
+          if (isFatalAuthOrConfigClientError(schemeErr)) {
+            throw schemeErr;
+          }
+          markSchemeSummary = buildModelKnowledgeFallbackScheme(
+            targetPaper,
+            focusNote
+          );
+          markSchemeSources = [];
+          usedModelKnowledgeFallback = true;
+        }
+
+        cachedSchemeRef.current = {
+          paperId: targetPaper.id,
+          summary: markSchemeSummary,
+          sources: markSchemeSources,
+        };
+        // Release sample image base64 strings immediately
+        sampleImages.length = 0;
       }
 
       if (usedModelKnowledgeFallback) {
@@ -675,144 +795,156 @@ export function StudioView({
           stage:
             'Web mark-scheme unavailable — continuing with built-in syllabus knowledge...',
           current: 0,
-          total: targetSortedPages.length,
+          total: selectedPages.length,
         });
       }
 
-      const checkedPages: Array<{
+      type PreparedPagePayload = {
         pageNumber: number;
-        annotatedImageUrl: string;
+        rasterImageDataUrl: string | null;
+        ocrLayout?: Awaited<ReturnType<typeof extractPageOcrLayout>>;
+      };
+
+      type CheckedPagePayload = {
+        pageNumber: number;
         annotations: ExaminerAnnotation[];
         criteria: MarkingCriterion[];
         pageScoreAwarded: number;
         pageScoreTotal: number;
-      }> = [];
-
-      const runBatchApiCall = async (
-        pagesSubset: typeof sortedPages
-      ): Promise<
-        Array<{
-          pageNumber: number;
-          annotations: ExaminerAnnotation[];
-          criteria: MarkingCriterion[];
-          pageScoreAwarded: number;
-          pageScoreTotal: number;
-        }>
-      > => {
-        const batchPagesPayload: Array<{
-          pageNumber: number;
-          rasterImageDataUrl: string;
-          ocrLayout?: Awaited<ReturnType<typeof extractPageOcrLayout>>;
-        }> = [];
-        for (const p of pagesSubset) {
-          setCheckProgress({
-            stage: `Scanning OCR word boxes (Page ${p.pageNumber} of ${targetSortedPages.length})...`,
-            current: Math.max(0, targetSortedPages.findIndex((sp) => sp.pageNumber === p.pageNumber)),
-            total: targetSortedPages.length,
-          });
-          const [rasterImageDataUrl, ocrLayout] = await Promise.all([
-            rasterizeImageToAiJpegDataUrl(p.originalImageUrl, 900),
-            extractPageOcrLayout(p.originalImageUrl),
-          ]);
-          batchPagesPayload.push({
-            pageNumber: p.pageNumber,
-            rasterImageDataUrl,
-            ocrLayout,
-          });
-        }
-
-        const batchRes = await fetch('/api/examiner/check-batch', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            paper: paperMeta,
-            markSchemeSummary,
-            pages: batchPagesPayload,
-            focusNote: focusNote.trim() || undefined,
-          }),
-        });
-
-        const batchJson = await parseApiJsonResponse<{
-          pageResults?: Array<{
-            pageNumber: number;
-            annotations: ExaminerAnnotation[];
-            criteria: MarkingCriterion[];
-            pageScoreAwarded: number;
-            pageScoreTotal: number;
-          }>;
-          error?: string;
-        }>(batchRes, 'Failed while checking pages');
-
-        if (!Array.isArray(batchJson.pageResults)) {
-          throw new Error(
-            batchJson.error ?? 'Missing examiner results for page batch.'
-          );
-        }
-        return batchJson.pageResults;
+        reservationId?: string;
       };
 
-      const BATCH_SIZE = 2;
-      for (let start = 0; start < targetSortedPages.length; start += BATCH_SIZE) {
-        const slice = targetSortedPages.slice(start, start + BATCH_SIZE);
-        const rangeLabel =
-          slice.length === 1
-            ? `page ${slice[0].pageNumber}`
-            : `pages ${slice[0].pageNumber}–${slice[slice.length - 1].pageNumber}`;
+      let savedPaperRef: PastPaper = targetPaper;
+      let saveChain: Promise<void> = Promise.resolve();
+      let persistedCount = 0;
+      let localChecksUsed = subscription.checksUsed;
+      let firstCompletedSwitched = false;
+      const runStartErrors: string[] = [];
 
+      const updateOverallProgress = (nextMap: Record<number, PageQueueEntry>) => {
+        const summary = summarizePageQueue(Object.values(nextMap));
         setCheckProgress({
-          stage: `Checking ${rangeLabel} of ${targetSortedPages.length}...`,
-          current: start,
-          total: targetSortedPages.length,
+          stage: `Checking pages: ${summary.done} / ${summary.total} done · ${summary.inProgress} in progress`,
+          current: summary.done,
+          total: summary.total,
         });
+      };
 
-        let pageResults: Array<{
-          pageNumber: number;
-          annotations: ExaminerAnnotation[];
-          criteria: MarkingCriterion[];
-          pageScoreAwarded: number;
-          pageScoreTotal: number;
-        }>;
-
-        try {
-          pageResults = await runBatchApiCall(slice);
-        } catch (batchErr) {
-          if (
-            slice.length > 1 &&
-            batchErr instanceof ApiGatewayHtmlError &&
-            (batchErr.status === 413 || batchErr.status >= 500)
-          ) {
-            // Fall back to 1 page per request so proxy size/timeout limits cannot block multi-page PDFs
-            pageResults = [];
-            for (const singlePage of slice) {
-              setCheckProgress({
-                stage: `Retrying page ${singlePage.pageNumber} of ${targetSortedPages.length} individually...`,
-                current: start,
-                total: targetSortedPages.length,
-              });
-              const singleRes = await runBatchApiCall([singlePage]);
-              pageResults.push(...singleRes);
-            }
-          } else {
-            throw batchErr;
-          }
-        }
-
-        setCheckProgress({
-          stage: `Drawing examiner annotations on ${rangeLabel}...`,
-          current: Math.min(targetSortedPages.length, start + slice.length),
-          total: targetSortedPages.length,
-        });
-
-        for (const pageObj of slice) {
-          const result = pageResults.find(
-            (r) => r.pageNumber === pageObj.pageNumber
+      const outcome = await runSequentialFetchParallelCheckQueue<
+        (typeof selectedPages)[number],
+        PreparedPagePayload,
+        CheckedPagePayload
+      >({
+        items: selectedPages,
+        getPageNumber: (p) => p.pageNumber,
+        concurrency: CHECK_CONCURRENCY,
+        signal,
+        maxRetries: 2,
+        baseDelayMs: 800,
+        preparePage: async (pageObj, prepSignal) => {
+          const rasterImageDataUrl = await rasterizeImageToAiJpegDataUrl(
+            pageObj.originalImageUrl,
+            900
           );
-          if (!result) continue;
+          if (prepSignal.aborted) {
+            return { pageNumber: pageObj.pageNumber, rasterImageDataUrl: null };
+          }
+          const ocrLayout = await extractPageOcrLayout(pageObj.originalImageUrl, {
+            signal: prepSignal,
+          });
+          return {
+            pageNumber: pageObj.pageNumber,
+            rasterImageDataUrl,
+            ocrLayout,
+          };
+        },
+        checkPage: async (pageObj, prepared, reqSignal) => {
+          if (!prepared.rasterImageDataUrl) {
+            throw new Error('Prepared page image was released.');
+          }
+          const batchRes = await fetch('/api/examiner/check-batch', {
+            method: 'POST',
+            credentials: 'same-origin',
+            signal: reqSignal,
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              paper: paperMeta,
+              markSchemeSummary,
+              pages: [
+                {
+                  pageNumber: pageObj.pageNumber,
+                  rasterImageDataUrl: prepared.rasterImageDataUrl,
+                  ocrLayout: prepared.ocrLayout,
+                },
+              ],
+              focusNote: focusNote.trim() || undefined,
+            }),
+          });
 
+          const batchJson = await parseApiJsonResponse<{
+            pageResults?: Array<{
+              pageNumber: number;
+              annotations: ExaminerAnnotation[];
+              criteria: MarkingCriterion[];
+              pageScoreAwarded: number;
+              pageScoreTotal: number;
+            }>;
+            reservationIds?: Record<number, string>;
+            error?: string;
+          }>(batchRes, `Failed while checking page ${pageObj.pageNumber}`);
+
+          const matched = Array.isArray(batchJson.pageResults)
+            ? batchJson.pageResults.find((r) => r.pageNumber === pageObj.pageNumber) ??
+              batchJson.pageResults[0]
+            : undefined;
+
+          if (!matched) {
+            throw new Error(
+              batchJson.error ?? `Missing examiner result for page ${pageObj.pageNumber}.`
+            );
+          }
+
+          return {
+            pageNumber: pageObj.pageNumber,
+            annotations: matched.annotations,
+            criteria: matched.criteria,
+            pageScoreAwarded: matched.pageScoreAwarded,
+            pageScoreTotal: matched.pageScoreTotal,
+            reservationId: batchJson.reservationIds?.[matched.pageNumber],
+          };
+        },
+        releasePrepared: (prepared) => {
+          prepared.rasterImageDataUrl = null;
+          prepared.ocrLayout = undefined;
+        },
+        onPageStateChange: (pageNumber, status, info) => {
+          setPageQueueMap((prev) => {
+            const next = {
+              ...prev,
+              [pageNumber]: {
+                pageNumber,
+                status,
+                error: info?.error,
+                attempt: info?.attempt,
+              },
+            };
+            updateOverallProgress(next);
+            return next;
+          });
+        },
+        onOutOfCredits: (err) => {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Monthly check credit limit reached. Remaining pages paused.';
+          runStartErrors.push(msg);
+          setErrorMsg(msg);
+        },
+        onPageDone: async (pageObj, result) => {
+          // Immediately render red-pen annotations for this page without waiting for the PDF
           const annotatedImageUrl = await renderExaminerAnnotatedImage({
             originalImageUrl: pageObj.originalImageUrl,
             annotations: result.annotations,
@@ -822,48 +954,143 @@ export function StudioView({
             paperCode: targetPaper.paperCode,
           });
 
-          checkedPages.push({
-            pageNumber: pageObj.pageNumber,
-            annotatedImageUrl,
-            annotations: result.annotations,
-            criteria: result.criteria,
-            pageScoreAwarded: result.pageScoreAwarded,
-            pageScoreTotal: result.pageScoreTotal,
-          });
-        }
-      }
+          const checkedAt = new Date().toISOString();
+          const currentLive = livePaperRef.current ?? savedPaperRef;
+          const mergedPaper: PastPaper = {
+            ...currentLive,
+            markSchemeSummary,
+            markSchemeSources,
+            pages: currentLive.pages.map((p) =>
+              p.pageNumber === pageObj.pageNumber
+                ? {
+                    ...p,
+                    annotatedImageUrl,
+                    annotations: result.annotations,
+                    criteria: result.criteria,
+                    pageScoreAwarded: result.pageScoreAwarded,
+                    pageScoreTotal: result.pageScoreTotal,
+                    lastCheckedAt: checkedAt,
+                  }
+                : p
+            ),
+          };
+          livePaperRef.current = mergedPaper;
+          onPaperUpdated(mergedPaper);
 
-      if (checkedPages.length === 0) {
-        throw new Error('No pages returned examiner annotations.');
-      }
+          if (!firstCompletedSwitched) {
+            firstCompletedSwitched = true;
+            setViewMode('annotated');
+          }
 
-      setCheckProgress({
-        stage: `Saving all ${checkedPages.length} annotated pages to library...`,
-        current: targetSortedPages.length,
-        total: targetSortedPages.length,
+          // Persist each finished page sequentially in the background so D1/R2 stays consistent
+          // and cancelled runs keep every completed page safely stored.
+          saveChain = saveChain
+            .then(async () => {
+              const updated = await saveExaminerCheckToFirestore({
+                uid: user.uid,
+                displayName: user.displayName || user.email || 'MarkMate Member',
+                subscription: {
+                  ...subscription,
+                  checksUsed: localChecksUsed,
+                },
+                paper: savedPaperRef,
+                pageNumber: pageObj.pageNumber,
+                annotatedImageUrl,
+                annotations: result.annotations,
+                criteria: result.criteria,
+                pageScoreAwarded: result.pageScoreAwarded,
+                pageScoreTotal: result.pageScoreTotal,
+                markSchemeSummary,
+                markSchemeSources,
+                chargePages: 1,
+                reservationId: result.reservationId,
+              });
+              localChecksUsed += 1;
+              persistedCount += 1;
+
+              const savedPage = updated.pages.find(
+                (p) => p.pageNumber === pageObj.pageNumber
+              );
+              savedPaperRef = updated;
+
+              // Merge server-assigned URL/id back without clobbering newer pages completed concurrently
+              const latest = livePaperRef.current ?? updated;
+              const syncedPaper: PastPaper = {
+                ...latest,
+                id: updated.id,
+                ownerId: updated.ownerId,
+                sharedBy: updated.sharedBy,
+                checkCount: updated.checkCount,
+                markSchemeSummary: updated.markSchemeSummary ?? markSchemeSummary,
+                markSchemeSources: updated.markSchemeSources ?? markSchemeSources,
+                pages: latest.pages.map((p) =>
+                  p.pageNumber === pageObj.pageNumber && savedPage
+                    ? {
+                        ...p,
+                        annotatedImageUrl:
+                          savedPage.annotatedImageUrl || p.annotatedImageUrl,
+                        lastCheckedAt: savedPage.lastCheckedAt || p.lastCheckedAt,
+                      }
+                    : p
+                ),
+              };
+              livePaperRef.current = syncedPaper;
+              onPaperUpdated(syncedPaper);
+            })
+            .catch((saveErr) => {
+              if (isOutOfCreditsError(saveErr)) {
+                setErrorMsg(
+                  saveErr instanceof Error
+                    ? saveErr.message
+                    : 'Monthly check credit limit reached.'
+                );
+              }
+            });
+        },
       });
 
-      const savedPaper = await saveFullPaperExaminerCheckToFirestore({
-        uid: user.uid,
-        displayName: user.displayName || user.email || 'MarkMate Member',
-        subscription,
-        paper: targetPaper,
-        checkedPages,
-        markSchemeSummary,
-        markSchemeSources,
-        chargePages: checkedPages.length,
+      // Wait for all already-completed pages to finish persisting cleanly
+      await saveChain;
+
+      const failedPageNumbers = outcome.failed.map((f) => f.pageNumber);
+      setQueueRunSummary({
+        cancelled: outcome.cancelled,
+        outOfCredits: outcome.outOfCredits,
+        completedCount: persistedCount || outcome.completed.length,
+        failedPageNumbers,
+        totalPages: selectedPages.length,
       });
 
-      onPaperUpdated(savedPaper);
-      setViewMode('annotated');
-      await maybeSendAutoEmail(savedPaper, 'all', currentPage.pageNumber);
+      if (outcome.outOfCredits && runStartErrors.length > 0) {
+        setErrorMsg(runStartErrors[0]);
+      } else if (failedPageNumbers.length > 0 && !outcome.cancelled && !outcome.outOfCredits) {
+        setErrorMsg(
+          `Finished ${outcome.completed.length} of ${selectedPages.length} pages. ${failedPageNumbers.length} ${failedPageNumbers.length === 1 ? 'page' : 'pages'} failed — click "Retry failed pages" to re-run only those.`
+        );
+      }
+
+      if (
+        !outcome.cancelled &&
+        !outcome.outOfCredits &&
+        failedPageNumbers.length === 0 &&
+        (persistedCount > 0 || outcome.completed.length > 0)
+      ) {
+        await maybeSendAutoEmail(
+          livePaperRef.current ?? savedPaperRef,
+          'all',
+          currentPage.pageNumber
+        );
+      }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Full-PDF examiner check encountered an unexpected error.'
-      );
+      if (!isAbortError(err)) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Full-PDF examiner check encountered an unexpected error.'
+        );
+      }
     } finally {
+      checkAbortRef.current = null;
       setChecking(false);
       setCheckProgress(null);
     }
@@ -958,6 +1185,7 @@ export function StudioView({
         pageScoreTotal?: number;
         markSchemeSummary?: string;
         markSchemeSources?: MarkingSchemeSource[];
+        reservationId?: string;
         error?: string;
       }>(res, 'Failed to run AI examiner check');
 
@@ -1007,6 +1235,7 @@ export function StudioView({
         markSchemeSummary: payload.markSchemeSummary ?? '',
         markSchemeSources: payload.markSchemeSources ?? [],
         chargePages: 1,
+        reservationId: payload.reservationId,
       });
 
       onPaperUpdated(savedPaper);
@@ -1393,7 +1622,9 @@ export function StudioView({
                 : 'overflow-x-auto'
             }`}
           >
-            {checking || renderingComposite ? (
+            {(checking &&
+              pageQueueMap[currentPage.pageNumber]?.status !== 'done') ||
+            renderingComposite ? (
               <ExaminerCheckingOverlay
                 checking={checking}
                 renderingComposite={renderingComposite}
@@ -1404,7 +1635,9 @@ export function StudioView({
                 activePageNumber={currentPage.pageNumber}
                 pageImageUrl={
                   sortedPages.find(
-                    (p) => p.pageNumber === (checkProgress?.current ?? 0) + 1
+                    (p) =>
+                      pageQueueMap[p.pageNumber]?.status === 'checking' ||
+                      pageQueueMap[p.pageNumber]?.status === 'preparing'
                   )?.originalImageUrl ?? currentPage.originalImageUrl
                 }
                 paperTitle={paper.title}
@@ -1496,6 +1729,8 @@ export function StudioView({
                 {sortedPages.map((p) => {
                   const active = p.pageNumber === currentPage.pageNumber;
                   const evaluated = isPageEvaluated(p);
+                  const queueEntry = pageQueueMap[p.pageNumber];
+                  const queueStatus = queueEntry?.status;
                   const hasScore =
                     typeof p.pageScoreAwarded === 'number' &&
                     typeof p.pageScoreTotal === 'number' &&
@@ -1507,10 +1742,21 @@ export function StudioView({
                       type="button"
                       onClick={() => setSelectedPageNum(p.pageNumber)}
                       aria-current={active ? 'page' : undefined}
+                      title={
+                        queueStatus === 'failed'
+                          ? `Page ${p.pageNumber} failed: ${queueEntry?.error || 'Error'}`
+                          : queueStatus
+                            ? `Page ${p.pageNumber}: ${queueStatus}`
+                            : `Page ${p.pageNumber}`
+                      }
                       className={`group relative flex w-[62px] shrink-0 flex-col items-center rounded-lg border p-1 transition-all ${
                         active
                           ? 'border-blue-800 bg-blue-50/70 ring-1 ring-blue-800'
-                          : 'border-slate-200 bg-white hover:border-slate-400'
+                          : queueStatus === 'failed'
+                            ? 'border-red-300 bg-red-50/50 hover:border-red-500'
+                            : queueStatus === 'checking' || queueStatus === 'preparing'
+                              ? 'border-amber-300 bg-amber-50/40'
+                              : 'border-slate-200 bg-white hover:border-slate-400'
                       }`}
                     >
                       <div className="relative h-[74px] w-full overflow-hidden rounded bg-slate-100">
@@ -1521,12 +1767,32 @@ export function StudioView({
                           }
                           alt={`Thumbnail page ${p.pageNumber}`}
                         />
-                        {evaluated && (
+                        {queueStatus === 'failed' ? (
+                          <span
+                            aria-label="Failed"
+                            className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-red-600 ring-2 ring-white"
+                          />
+                        ) : queueStatus === 'checking' ? (
+                          <span
+                            aria-label="Checking"
+                            className="absolute right-1 top-1 h-2.5 w-2.5 animate-pulse rounded-full bg-[#dc2626] ring-2 ring-white"
+                          />
+                        ) : queueStatus === 'preparing' ? (
+                          <span
+                            aria-label="Preparing"
+                            className="absolute right-1 top-1 h-2.5 w-2.5 animate-pulse rounded-full bg-amber-500 ring-2 ring-white"
+                          />
+                        ) : queueStatus === 'queued' && checking ? (
+                          <span
+                            aria-label="Queued"
+                            className="absolute right-1 top-1 h-2 w-2 rounded-full bg-slate-300 ring-2 ring-white"
+                          />
+                        ) : evaluated ? (
                           <span
                             aria-label="Checked"
                             className="absolute right-1 top-1 h-2 w-2 rounded-full bg-emerald-600 ring-2 ring-white"
                           />
-                        )}
+                        ) : null}
                       </div>
                       <div className="mt-1 flex w-full items-center justify-between px-0.5 font-mono text-[10px] tabular-nums">
                         <span
@@ -1538,11 +1804,19 @@ export function StudioView({
                         >
                           P{p.pageNumber}
                         </span>
-                        {hasScore && (
+                        {hasScore ? (
                           <span className="text-[9px] font-semibold text-red-700">
                             {p.pageScoreAwarded}/{p.pageScoreTotal}
                           </span>
-                        )}
+                        ) : queueStatus === 'failed' ? (
+                          <span className="text-[9px] font-bold text-red-600">
+                            err
+                          </span>
+                        ) : queueStatus === 'checking' ? (
+                          <span className="text-[9px] font-semibold text-amber-700">
+                            ...
+                          </span>
+                        ) : null}
                       </div>
                     </button>
                   );
@@ -1859,13 +2133,147 @@ export function StudioView({
               </div>
             )}
 
+            {/* Live Multi-Page Queue Progress, Cancel & Retry Banner */}
+            {(Object.keys(pageQueueMap).length > 1 || queueRunSummary) && (() => {
+              const liveSummary = summarizePageQueue(Object.values(pageQueueMap));
+              const failedEntries = Object.values(pageQueueMap)
+                .filter((e) => e.status === 'failed')
+                .sort((a, b) => a.pageNumber - b.pageNumber);
+              const pct =
+                liveSummary.total > 0
+                  ? Math.round((liveSummary.done / liveSummary.total) * 100)
+                  : 0;
+              return (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="queue-progress-banner"
+                  className="rounded-xl border border-slate-200/90 bg-white/95 px-3.5 py-3 space-y-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="font-semibold text-slate-900 tabular-nums">
+                      {checking ? (
+                        <span>
+                          Checking pages: {liveSummary.done} / {liveSummary.total} done
+                          {liveSummary.inProgress > 0
+                            ? ` · ${liveSummary.inProgress} in progress`
+                            : ''}
+                          {liveSummary.queued > 0
+                            ? ` · ${liveSummary.queued} queued`
+                            : ''}
+                        </span>
+                      ) : queueRunSummary?.cancelled ? (
+                        <span className="text-amber-800">
+                          Cancelled — {queueRunSummary.completedCount} saved,{' '}
+                          {liveSummary.queued} paused
+                        </span>
+                      ) : queueRunSummary?.outOfCredits ? (
+                        <span className="text-red-800">
+                          Paused (out of credits) — {queueRunSummary.completedCount} saved
+                        </span>
+                      ) : failedEntries.length > 0 ? (
+                        <span className="text-amber-900">
+                          {liveSummary.done} / {liveSummary.total} done ·{' '}
+                          {failedEntries.length} failed
+                        </span>
+                      ) : (
+                        <span className="text-emerald-800">
+                          All {liveSummary.done} pages checked &amp; saved
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {checking && (
+                        <button
+                          type="button"
+                          onClick={handleCancelCheck}
+                          data-testid="cancel-check-btn"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                        >
+                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Cancel</span>
+                        </button>
+                      )}
+                      {!checking && failedEntries.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleRunFullPaperCheck(
+                              failedEntries.map((e) => e.pageNumber)
+                            )
+                          }
+                          data-testid="retry-failed-pages-btn"
+                          className="inline-flex items-center gap-1 rounded-md bg-[#dc2626] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-700 transition-colors"
+                        >
+                          <span>
+                            Retry failed pages ({failedEntries.length})
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {liveSummary.total > 0 && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          failedEntries.length > 0 && !checking
+                            ? 'bg-amber-500'
+                            : queueRunSummary?.cancelled
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-600'
+                        }`}
+                        style={{ width: `${Math.max(checking ? 4 : 0, pct)}%` }}
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {Object.values(pageQueueMap)
+                      .sort((a, b) => a.pageNumber - b.pageNumber)
+                      .slice(0, 28)
+                      .map((entry) => (
+                        <button
+                          key={entry.pageNumber}
+                          type="button"
+                          onClick={() => setSelectedPageNum(entry.pageNumber)}
+                          title={
+                            entry.status === 'failed'
+                              ? `Page ${entry.pageNumber} failed: ${entry.error || 'Error'}`
+                              : `Page ${entry.pageNumber}: ${entry.status}`
+                          }
+                          className={`inline-flex h-6 min-w-[26px] items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-semibold tabular-nums transition-colors ${
+                            entry.status === 'done'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                              : entry.status === 'failed'
+                                ? 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100'
+                                : entry.status === 'checking'
+                                  ? 'border-red-400 bg-red-50 text-red-700 animate-pulse'
+                                  : entry.status === 'preparing'
+                                    ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                    : 'border-slate-200 bg-slate-50 text-slate-500'
+                          }`}
+                        >
+                          {entry.status === 'done'
+                            ? `✓${entry.pageNumber}`
+                            : entry.status === 'failed'
+                              ? `!${entry.pageNumber}`
+                              : entry.pageNumber}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             {errorMsg && (
               <div
                 role="alert"
                 className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 space-y-2"
               >
                 <p>{errorMsg}</p>
-                {!quotaStatus.allowed && (
+                {(!quotaStatus.allowed || queueRunSummary?.outOfCredits) && (
                   <button
                     type="button"
                     onClick={onGoToBilling}

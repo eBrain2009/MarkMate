@@ -25,6 +25,7 @@ import {
   sanitizeSecretValue,
 } from '../utils/openrouter.ts';
 import {
+  dedupeAnnotations,
   formatOcrPromptMap,
   groundAnnotationsWithOcr,
 } from '../utils/ocrGrounding.ts';
@@ -843,15 +844,18 @@ export async function runExaminerCheckWithWebSearch(params: {
       : '',
     params.focusNote ? `Student note: ${params.focusNote}` : '',
     `Return valid JSON matching the schema with authentic, human-like examiner annotations on a 0..1000 coordinate grid (x left 0 to right 1000, y top 0 to bottom 1000):`,
-    `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural (e.g. "Good method — M1", "Sign slip: −(−3) = +3", "Missing unit (m/s²)", "Give final answer to 3 s.f.").`,
-    `- Place 'tick' annotations with markCode (like 'M1', 'A1', 'B1') near the right end of correct steps.`,
-    `- Place 'strike' annotations (width 80-220, height 28-44, tone 'deducted') directly across a wrong number, sign, unit, word, or short term, and set 'correction' to the exact concise fix scribbled above it (e.g. "+3", "4.2 m/s²", "endothermic") so it reads like a real examiner slashing and correcting right on the script.`,
-    `- Place 'highlight' annotations (width 110-320, height 28-46) directly behind key formulas, definitions, or final answers (tone 'guidance' for warm yellow marker, 'awarded' for soft green, 'deducted' for soft red).`,
-    `- Place 'circle' annotations (width 120-260, height 32-60) directly around a larger error expression, wrong clause, or method error.`,
+    `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural (e.g. "Good method", "Sign slip: −(−3) = +3", "Missing unit (m/s²)", "Give final answer to 3 s.f.").`,
+    `- STRICT ANTI-CLUTTER RULE: Emit AT MOST ONE primary mark ('tick', 'cross', 'strike', 'circle', 'underline', or 'highlight') per distinct step or MCQ question. NEVER stack a cross + circle + strike + highlight on the same line or question.`,
+    `- MULTIPLE-CHOICE (MCQ) RULE: For MCQ questions (A/B/C/D checkboxes), place ONE single 'tick' (correct) or 'cross' (incorrect) directly beside the student's selected option/checkbox (anchorText set to the exact chosen option text), plus AT MOST ONE concise 'note' (<= 14 words) explaining why. Do NOT circle the next question, do NOT highlight blank margins, and do NOT emit duplicate notes repeating the markCode.`,
+    `- NEVER place any annotation on exam headers, footers, barcodes, 'PMT', 'TOTAL FOR SECTION', or 'DO NOT WRITE IN THIS AREA' margins.`,
+    `- Place 'tick' annotations with markCode (like 'M1', 'A1', 'B1') neatly beside correct steps.`,
+    `- Place 'strike' annotations (width 80-200, height 26-40, tone 'deducted') only across a specific wrong number, sign, unit, or short word, with 'correction' set to the concise fix scribbled above it.`,
+    `- Place 'highlight' annotations (width 110-280, height 24-40) only behind actual printed/written formulas or final answers — NEVER on empty space.`,
+    `- Place 'circle' annotations (width 100-240, height 28-52) directly around a larger error expression only when 'strike' doesn't fit.`,
     `- Place 'underline' annotations directly under key phrases, formulas, or final answers.`,
-    `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') beside incorrect conclusions.`,
-    `- ALWAYS include handwritten-style margin 'note' annotations explaining why marks were earned or lost and giving one quick hint for improvement where appropriate.`,
-    `- Use 'stamp' annotations sparingly (e.g. '3/4' or '2/3') next to a finished question part to show its sub-total.`,
+    `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') neatly beside incorrect answers.`,
+    `- Margin 'note' annotations must be <= 14 words, specific, and must NOT repeat the markCode or 'Q9: 0/1 -' prefix inside 'label'.`,
+    `- Use 'stamp' annotations sparingly (max 1 per question, e.g. '3/4' or '1/1', placed beside the question's total line).`,
     `- When a question asks to sketch, plot, or interpret a graph (or the student drew an incorrect curve/intercept/asymptote), add a 'graph' annotation (width 340, height 215, placed in clear open space beside or below the question) with 'graphSpec' containing title, xLabel, yLabel, xMin, xMax, yMin, yMax, series (safe expression in x like "x^2 - 4x + 3", "sin(x)", "1/x", or explicit points), keyPoints (vertex/intercepts), and asymptotes.`,
     `Also return a per-question 'criteria' array with awardedMarks, maxMarks, schemePoints, and examinerNote.`,
   ]
@@ -877,9 +881,11 @@ export async function runExaminerCheckWithWebSearch(params: {
     env: params.env,
   });
 
-  const annotations = groundAnnotationsWithOcr(
-    sanitizeAnnotations(parsed.annotations ?? []),
-    params.ocrLayout
+  const annotations = dedupeAnnotations(
+    groundAnnotationsWithOcr(
+      sanitizeAnnotations(parsed.annotations ?? []),
+      params.ocrLayout
+    )
   );
   const criteria: MarkingCriterion[] = Array.isArray(parsed.criteria)
     ? parsed.criteria.map((c) => ({
@@ -1015,15 +1021,14 @@ export async function annotatePaperPageBatch(params: {
     hasAnyOcr
       ? `- Each page below may include an OCR TEXT COORDINATE MAP. Always set 'anchorText' to the exact short word or phrase from that page's OCR map so ticks, crosses, circles, and underlines snap onto exact text positions.`
       : `- When helpful, set 'anchorText' to the exact short word or phrase on the page where the mark attaches.`,
-    `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural (e.g. "Good setup — M1", "Sign slip here", "Missing unit", "Round to 3 s.f.").`,
-    `- Place 'tick' annotations with markCode ('M1', 'A1', 'B1', etc.) near the right end of correct steps.`,
-    `- Place 'strike' annotations (width 80-220, height 28-44, tone 'deducted') directly across a wrong number, sign, unit, word, or short term, and set 'correction' to the exact concise fix scribbled above it (e.g. "+3", "4.2 m/s²", "endothermic").`,
-    `- Place 'highlight' annotations (width 110-320, height 28-46) behind key formulas, definitions, or final answers (tone 'guidance' for yellow marker, 'awarded' for green, 'deducted' for red).`,
-    `- Place 'circle' annotations (width 120-260, height 32-60) directly around a larger error.`,
-    `- Place 'underline' annotations directly under key phrases, equations, or final answers.`,
-    `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') beside wrong conclusions.`,
-    `- ALWAYS add concise margin 'note' annotations explaining why marks were earned or lost and a practical tip when marks are dropped.`,
-    `- Use 'stamp' annotations (e.g. '3/4') near the end of a completed question part.`,
+    `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural.`,
+    `- STRICT ANTI-CLUTTER RULE: Emit AT MOST ONE primary mark ('tick', 'cross', 'strike', 'circle', 'underline', or 'highlight') per distinct step or MCQ question. NEVER stack a cross + circle + strike + highlight on the same line or question.`,
+    `- MULTIPLE-CHOICE (MCQ) RULE: For MCQ questions (A/B/C/D checkboxes), place ONE single 'tick' or 'cross' directly beside the student's chosen option/checkbox, plus AT MOST ONE concise 'note' (<= 14 words) explaining why. Do NOT circle the next question or highlight blank margins.`,
+    `- NEVER place annotations on headers, footers, barcodes, 'PMT', 'TOTAL FOR SECTION', or 'DO NOT WRITE IN THIS AREA' margins.`,
+    `- Margin 'note' labels must be <= 14 words and must NOT repeat the markCode or 'Q9: 0/1 -' prefix.`,
+    `- Place 'strike' annotations (width 80-200, height 26-40, tone 'deducted') only across a wrong number, sign, unit, or short word, with 'correction' set to the concise fix.`,
+    `- Place 'highlight' annotations (width 110-280, height 24-40) only behind actual formulas or final answers — never empty margins.`,
+    `- Use 'stamp' annotations sparingly (max 1 per question, e.g. '3/4' or '1/1', beside the question's total line).`,
     `- When a question involves sketching/plotting a graph or fixing a student's graph error, add a 'graph' annotation (width 340, height 215, in open space) with 'graphSpec' containing title, xLabel, yLabel, xMin, xMax, yMin, yMax, series (safe math expression in x or points), keyPoints, and asymptotes.`,
     `- If a page is strictly a cover sheet, blank lined sheet, or formula reference page with zero candidate solutions or questions, return an informative 'note' ('INFO', tone: 'guidance') and empty criteria [].`,
   ]
@@ -1068,7 +1073,7 @@ export async function annotatePaperPageBatch(params: {
     schemaName: 'batch_examiner_annotations',
     schema: BATCH_ANNOTATION_SCHEMA,
     context: 'annotating page batch',
-    reasoningEffort: 'low',
+    reasoningEffort: 'medium',
     aiModelPreference: params.aiModelPreference,
     requiresVision: true,
     env: params.env,
@@ -1091,9 +1096,11 @@ export async function annotatePaperPageBatch(params: {
   return params.pages.map((p, idx) => {
     const raw =
       resultMap.get(p.pageNumber) ?? parsed.pageResults?.[idx] ?? {};
-    const annotations = groundAnnotationsWithOcr(
-      sanitizeAnnotations(raw.annotations ?? []),
-      p.ocrLayout
+    const annotations = dedupeAnnotations(
+      groundAnnotationsWithOcr(
+        sanitizeAnnotations(raw.annotations ?? []),
+        p.ocrLayout
+      )
     );
     const criteria: MarkingCriterion[] = Array.isArray(raw.criteria)
       ? raw.criteria.map((c) => ({

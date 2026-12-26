@@ -800,6 +800,7 @@ export async function saveExaminerCheckToFirestore(params: {
   markSchemeSummary: string;
   markSchemeSources: MarkingSchemeSource[];
   chargePages?: number;
+  reservationId?: string;
 }): Promise<PastPaper> {
   if (await detectCloudflareBackend()) {
     const targetPaper =
@@ -818,6 +819,7 @@ export async function saveExaminerCheckToFirestore(params: {
           criteria: params.criteria,
           pageScoreAwarded: params.pageScoreAwarded,
           pageScoreTotal: params.pageScoreTotal,
+          reservationId: params.reservationId,
         },
       ],
     });
@@ -994,6 +996,7 @@ export async function saveFullPaperExaminerCheckToFirestore(params: {
     criteria: MarkingCriterion[];
     pageScoreAwarded: number;
     pageScoreTotal: number;
+    reservationId?: string;
   }>;
   markSchemeSummary: string;
   markSchemeSources: MarkingSchemeSource[];

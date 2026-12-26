@@ -2,7 +2,7 @@ export interface D1PreparedStatementLike {
   bind(...values: unknown[]): D1PreparedStatementLike;
   all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
   first<T = Record<string, unknown>>(): Promise<T | null>;
-  run(): Promise<{ success?: boolean }>;
+  run(): Promise<{ success?: boolean; meta?: { changes?: number } }>;
 }
 
 export interface D1DatabaseLike {

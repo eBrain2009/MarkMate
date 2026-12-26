@@ -4,6 +4,7 @@ import type {
   ExaminerGraphSpec,
 } from '../types.ts';
 import { sampleGraphSeriesSegments } from './graphMath.ts';
+import { cleanNoteLabel, dedupeAnnotations } from './ocrGrounding.ts';
 
 interface InkPalette {
   stroke: string;
@@ -848,35 +849,38 @@ export async function renderExaminerAnnotatedImage(params: {
   ctx.fillRect(0, 0, width, height);
   ctx.drawImage(img, 0, 0, width, height);
 
-  const noteFontSize = Math.round(21 * scale);
-  const noteLineHeight = Math.round(22 * scale);
-  const noteFont = `600 ${noteFontSize}px "Caveat", "Comic Sans MS", cursive, sans-serif`;
-  const codeFont = `700 ${Math.round(22 * scale)}px "Caveat", "JetBrains Mono", cursive, monospace`;
+  const renderAnnotations = dedupeAnnotations(params.annotations);
 
-  const marginPadRight = Math.round(24 * scale);
-  const noteMaxW = Math.round(width * 0.255);
+  const noteFontSize = Math.round(19 * scale);
+  const noteLineHeight = Math.round(21 * scale);
+  const noteFont = `600 ${noteFontSize}px "Caveat", "Comic Sans MS", cursive, sans-serif`;
+  const codeFont = `700 ${Math.round(21 * scale)}px "Caveat", "JetBrains Mono", cursive, monospace`;
+
+  // Keep right margin lane strictly LEFT of typical "DO NOT WRITE IN THIS AREA" vertical strip
+  const marginPadRight = Math.round(Math.max(40 * scale, width * 0.048));
+  const noteMaxW = Math.round(width * 0.232);
   const noteLaneX = width - noteMaxW - marginPadRight;
 
   // Ultra-subtle faint examiner margin tick rule (looks like a clean scanned script)
   ctx.save();
-  ctx.strokeStyle = 'rgba(185, 28, 28, 0.08)';
-  ctx.lineWidth = 1.2 * scale;
+  ctx.strokeStyle = 'rgba(185, 28, 28, 0.09)';
+  ctx.lineWidth = 1.1 * scale;
   ctx.beginPath();
-  ctx.moveTo(noteLaneX - 14 * scale, 26 * scale);
-  ctx.lineTo(noteLaneX - 14 * scale, height - 26 * scale);
+  ctx.moveTo(noteLaneX - 10 * scale, 26 * scale);
+  ctx.lineTo(noteLaneX - 10 * scale, height - 26 * scale);
   ctx.stroke();
   ctx.restore();
 
-  // Slightly tilted hand-drawn Top-Right Examiner Score Stamp
+  // Slightly tilted hand-drawn Top-Right Examiner Score Stamp (inset from PMT corner)
   if (
     typeof params.scoreAwarded === 'number' &&
     typeof params.scoreTotal === 'number' &&
     params.scoreTotal > 0
   ) {
-    const stampW = Math.round(138 * scale);
-    const stampH = Math.round(64 * scale);
-    const bx = width - stampW - Math.round(28 * scale);
-    const by = Math.round(22 * scale);
+    const stampW = Math.round(126 * scale);
+    const stampH = Math.round(58 * scale);
+    const bx = width - stampW - marginPadRight;
+    const by = Math.round(20 * scale);
     const stampRng = createInkRng(
       `stamp-${params.paperCode ?? ''}-${params.scoreAwarded}-${params.scoreTotal}`
     );
@@ -918,31 +922,53 @@ export async function renderExaminerAnnotatedImage(params: {
     ctx.restore();
   }
 
-  // First pass: measure margin note text & solve non-overlapping margin lane slots
+  // First pass: keep ONLY crisp, non-redundant margin notes (prefer explicit 'note' items; never stack filler cards)
   const preparedNotes: Array<{
     ann: ExaminerAnnotation;
+    displayText: string;
     lines: string[];
     height: number;
     anchorX: number;
     anchorY: number;
   }> = [];
 
+  const FILLER_LABEL_RE =
+    /^(\d+\s*\/\s*\d+|[mabcf][0-9]|ft|wrong option|incorrect choice(\s+[a-d])?|correct option(\s+[a-d])?|correct choice(\s+[a-d])?|wrong answer|correct answer)$/i;
+
+  const explicitNotes = renderAnnotations.filter((a) => a.kind === 'note');
+  const noteCandidates = [
+    ...explicitNotes,
+    ...renderAnnotations.filter((a) => {
+      if (a.kind === 'note' || a.kind === 'stamp' || a.kind === 'graph') return false;
+      const cleaned = cleanNoteLabel(a.label, a.markCode);
+      if (!cleaned || FILLER_LABEL_RE.test(cleaned)) return false;
+      if (
+        a.kind === 'strike' &&
+        a.correction &&
+        cleaned.toLowerCase() === a.correction.trim().toLowerCase()
+      ) {
+        return false;
+      }
+      // Skip if an explicit note already covers this vertical band with the same tone
+      const aY = (a.y / 1000) * height;
+      const coveredByNote = explicitNotes.some(
+        (n) => n.tone === a.tone && Math.abs((n.y / 1000) * height - aY) <= height * 0.095
+      );
+      return !coveredByNote;
+    }),
+  ];
+
   ctx.save();
   ctx.font = noteFont;
-  for (const ann of params.annotations) {
-    const cleanLabel = (ann.label || '').trim();
-    if (!cleanLabel) continue;
-    const isStamp = ann.kind === 'stamp';
-    if (isStamp && ann.markCode && cleanLabel === ann.markCode) continue;
-    if (
-      ann.kind === 'strike' &&
-      ann.correction &&
-      cleanLabel.toLowerCase() === ann.correction.trim().toLowerCase()
-    ) {
-      continue;
-    }
+  for (const ann of noteCandidates) {
+    const cleaned = cleanNoteLabel(ann.label, ann.markCode);
+    if (!cleaned) continue;
+    const displayText =
+      ann.kind === 'note' && ann.markCode && !cleaned.toLowerCase().startsWith(ann.markCode.toLowerCase())
+        ? `${ann.markCode}: ${cleaned}`
+        : cleaned;
 
-    const lines = wrapNoteLines(ctx, cleanLabel, noteMaxW - 14 * scale, 4);
+    const lines = wrapNoteLines(ctx, displayText, noteMaxW - 22 * scale, 4);
     if (lines.length === 0) continue;
 
     const anchorX = (ann.x / 1000) * width;
@@ -950,6 +976,7 @@ export async function renderExaminerAnnotatedImage(params: {
     const cardH = lines.length * noteLineHeight + Math.round(12 * scale);
     preparedNotes.push({
       ann,
+      displayText,
       lines,
       height: cardH,
       anchorX,
@@ -969,9 +996,9 @@ export async function renderExaminerAnnotatedImage(params: {
       height: n.height,
     })),
     {
-      minY: hasTopStamp ? Math.round(108 * scale) : Math.round(36 * scale),
-      maxY: height - Math.round(28 * scale),
-      gap: Math.round(10 * scale),
+      minY: hasTopStamp ? Math.round(98 * scale) : Math.round(32 * scale),
+      maxY: height - Math.round(32 * scale),
+      gap: Math.round(12 * scale),
     }
   );
 
@@ -982,7 +1009,7 @@ export async function renderExaminerAnnotatedImage(params: {
   >();
 
   // Pass 1.5: render translucent marker highlights underneath all ink marks
-  for (const ann of params.annotations) {
+  for (const ann of renderAnnotations) {
     if (ann.kind !== 'highlight') continue;
     const rng = createInkRng(`${ann.id}:highlight:${ann.x}:${ann.y}`);
     const px = (ann.x / 1000) * width;
@@ -993,7 +1020,7 @@ export async function renderExaminerAnnotatedImage(params: {
   }
 
   // Second pass: render primary hand-drawn marks & plotted graphs directly on the paper
-  for (const ann of params.annotations) {
+  for (const ann of renderAnnotations) {
     const palette = getInkPalette(ann.tone);
     const rng = createInkRng(`${ann.id}:${ann.kind}:${ann.x}:${ann.y}`);
     const px = (ann.x / 1000) * width;
@@ -1149,19 +1176,19 @@ export async function renderExaminerAnnotatedImage(params: {
         arrowTargetX <= b.right &&
         noteLaneX - 8 * scale >= b.left
     );
-    const tooLongForHighlight =
-      item.ann.kind === 'highlight' && arrowSpanX > width * 0.24;
+    const tooLongSpan = arrowSpanX > width * 0.32 || arrowSpanX < 16 * scale;
     const shouldDrawArrow =
       item.ann.kind !== 'note' &&
       !hitsStamp &&
-      !tooLongForHighlight &&
-      arrowTargetX < noteLaneX - 24 * scale &&
+      !tooLongSpan &&
+      Math.abs(noteCenterY - item.anchorY) > 16 * scale &&
+      arrowTargetX < noteLaneX - 18 * scale &&
       arrowTargetX > (graphRect ? graphRect.right - 2 : item.anchorX + 10 * scale);
 
     if (shouldDrawArrow) {
       ctx.save();
       ctx.strokeStyle = palette.secondary;
-      ctx.lineWidth = 1.4 * scale;
+      ctx.lineWidth = 1.15 * scale;
       drawHandLeaderArrow(
         ctx,
         noteLaneX - 8 * scale,
@@ -1174,13 +1201,18 @@ export async function renderExaminerAnnotatedImage(params: {
       ctx.restore();
     }
 
-    // Soft translucent paper-safe ink wash (no stiff card box or rounded border)
+    // Soft opaque-enough paper-safe backing so handwritten notes remain legible over borders/rules
     ctx.save();
-    const tilt = jitter(rng, 0.022);
+    const tilt = jitter(rng, 0.008);
     ctx.translate(noteLaneX + noteMaxW / 2, noteCenterY);
     ctx.rotate(tilt);
 
-    ctx.fillStyle = palette.wash;
+    ctx.fillStyle =
+      item.ann.tone === 'deducted'
+        ? 'rgba(255, 250, 250, 0.94)'
+        : item.ann.tone === 'awarded'
+          ? 'rgba(248, 254, 250, 0.94)'
+          : 'rgba(250, 252, 255, 0.94)';
     ctx.beginPath();
     ctx.roundRect(
       -noteMaxW / 2,
@@ -1191,17 +1223,17 @@ export async function renderExaminerAnnotatedImage(params: {
     );
     ctx.fill();
 
-    // Handwritten left accent stroke mimicking a quick examiner bracket/slash
+    // Clean handwritten left accent bracket
     ctx.strokeStyle = palette.stroke;
     ctx.lineWidth = 2.4 * scale;
     strokeWobblySegment(
       ctx,
       -noteMaxW / 2 + 2 * scale,
-      -slot.height / 2 + 6 * scale,
+      -slot.height / 2 + 5 * scale,
       -noteMaxW / 2 + 2 * scale,
-      slot.height / 2 - 6 * scale,
+      slot.height / 2 - 5 * scale,
       rng,
-      1.2 * scale
+      0.8 * scale
     );
 
     ctx.fillStyle = palette.text;
@@ -1210,13 +1242,10 @@ export async function renderExaminerAnnotatedImage(params: {
     ctx.textBaseline = 'top';
     const textStartX = -noteMaxW / 2 + 11 * scale;
     const textStartY = -slot.height / 2 + 5 * scale;
+    const lineMaxDrawW = noteMaxW - 18 * scale;
 
     item.lines.forEach((line, idx) => {
-      const displayLine =
-        idx === 0 && item.ann.kind === 'note' && item.ann.markCode
-          ? `${item.ann.markCode}: ${line}`
-          : line;
-      ctx.fillText(displayLine, textStartX, textStartY + idx * noteLineHeight);
+      ctx.fillText(line, textStartX, textStartY + idx * noteLineHeight, lineMaxDrawW);
     });
     ctx.restore();
 

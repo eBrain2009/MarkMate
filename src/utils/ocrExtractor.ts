@@ -113,14 +113,37 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   });
 }
 
-async function runPageOcrInternal(imageUrl: string, timeoutMs: number): Promise<PageOcrLayout | undefined> {
+async function runPageOcrInternal(
+  imageUrl: string,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<PageOcrLayout | undefined> {
+  if (signal?.aborted) return undefined;
   const img = await loadImage(imageUrl);
-  const { canvas, width, height } = drawScaledToCanvas(img, 1400);
-  const worker = await getOcrWorker();
-  const result = await withTimeout(
-    worker.recognize(canvas, {}, { blocks: true }),
-    timeoutMs
-  );
+  let canvas: HTMLCanvasElement | null = null;
+  let width = 0;
+  let height = 0;
+  let result: Awaited<ReturnType<OcrWorkerLike['recognize']>>;
+  try {
+    if (signal?.aborted) return undefined;
+    const scaled = drawScaledToCanvas(img, 1400);
+    canvas = scaled.canvas;
+    width = scaled.width;
+    height = scaled.height;
+    const worker = await getOcrWorker();
+    if (signal?.aborted) return undefined;
+    result = await withTimeout(
+      worker.recognize(canvas, {}, { blocks: true }),
+      timeoutMs
+    );
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+      canvas = null;
+    }
+    img.src = '';
+  }
 
   const blocks = result?.data?.blocks;
   if (!Array.isArray(blocks) || blocks.length === 0) {
@@ -192,16 +215,17 @@ async function runPageOcrInternal(imageUrl: string, timeoutMs: number): Promise<
  */
 export function extractPageOcrLayout(
   imageUrl: string,
-  options?: { timeoutMs?: number }
+  options?: { timeoutMs?: number; signal?: AbortSignal }
 ): Promise<PageOcrLayout | undefined> {
-  if (typeof window === 'undefined' || !imageUrl) {
+  if (typeof window === 'undefined' || !imageUrl || options?.signal?.aborted) {
     return Promise.resolve(undefined);
   }
   const timeoutMs = options?.timeoutMs ?? 18000;
+  const signal = options?.signal;
 
   const task = ocrQueue.then(
-    () => runPageOcrInternal(imageUrl, timeoutMs),
-    () => runPageOcrInternal(imageUrl, timeoutMs)
+    () => runPageOcrInternal(imageUrl, timeoutMs, signal),
+    () => runPageOcrInternal(imageUrl, timeoutMs, signal)
   );
   ocrQueue = task.catch(() => undefined);
 

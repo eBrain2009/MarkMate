@@ -134,6 +134,27 @@ export interface MatchedOcrSpan {
   matchedText: string;
 }
 
+const BOILERPLATE_LINE_RE =
+  /do not write in this area|total for section|total for question|turn over|blank page|\bpmt\b|\bphysicsandmathstutor\b|^p\s*\d(?:\s*[a-z0-9]){6,}$|^[p\d\s]{8,}$/i;
+
+const GENERIC_OVERLAP_STOPWORDS = new Set([
+  'the', 'a', 'an', 'of', 'to', 'in', 'is', 'are', 'and', 'for', 'or', 'that',
+  'with', 'this', 'which', 'following', 'correct', 'correctly', 'incorrect',
+  'wrong', 'right', 'choice', 'option', 'answer', 'question', 'mark', 'marks',
+  'from', 'not', 'on', 'at', 'by', 'as', 'be', 'it', 'its', 'could', 'would',
+]);
+
+export function isBoilerplateExamLine(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return true;
+  return BOILERPLATE_LINE_RE.test(clean);
+}
+
+function meaningfulTokens(tokens: string[]): string[] {
+  const filtered = tokens.filter((t) => !GENERIC_OVERLAP_STOPWORDS.has(t) && t.length > 0);
+  return filtered.length > 0 ? filtered : tokens;
+}
+
 function centerDistPenalty(
   x0: number,
   y0: number,
@@ -146,7 +167,7 @@ function centerDistPenalty(
   const cy = (y0 + y1) / 2;
   const dy = Math.abs(cy - hintY);
   const dx = Math.abs(cx - hintX);
-  return dy * 1.4 + dx * 0.25;
+  return dy * 1.8 + dx * 0.3;
 }
 
 /**
@@ -156,15 +177,20 @@ export function findBestOcrSpan(
   anchorText: string | undefined,
   hintX: number,
   hintY: number,
-  layout?: PageOcrLayout
+  layout?: PageOcrLayout,
+  options?: { allowNearestFallback?: boolean }
 ): MatchedOcrSpan | null {
   if (!layout) return null;
   const queryTokens = anchorText ? splitTokens(anchorText) : [];
+  const hasAnchorQuery = queryTokens.length > 0;
+  const allowNearestFallback = options?.allowNearestFallback ?? !hasAnchorQuery;
+  const coreQueryTokens = meaningfulTokens(queryTokens);
 
   // Stage 1: Exact contiguous word-sequence match across OCR words
-  if (queryTokens.length > 0 && layout.words.length > 0) {
+  if (hasAnchorQuery && layout.words.length > 0) {
     const wordNorms = layout.words.map((w) => splitTokens(w.text)[0] ?? '');
     let best: { span: MatchedOcrSpan; dist: number } | null = null;
+    const maxDy = queryTokens.length <= 1 ? 140 : 210;
 
     for (let i = 0; i <= layout.words.length - queryTokens.length; i += 1) {
       let allMatch = true;
@@ -185,6 +211,10 @@ export function findBestOcrSpan(
       // Guard against accidental multi-line wrap spanning huge height
       if (y1 - y0 > 120) continue;
 
+      const cy = (y0 + y1) / 2;
+      // Avoid jumping to an unrelated occurrence far away on another question
+      if (Math.abs(cy - hintY) > maxDy) continue;
+
       const dist = centerDistPenalty(x0, y0, x1, y1, hintX, hintY);
       if (!best || dist < best.dist) {
         best = {
@@ -204,26 +234,34 @@ export function findBestOcrSpan(
     if (best) return best.span;
   }
 
-  // Stage 2: Token-overlap match against OCR lines (weighted with vertical proximity to hintY)
-  if (queryTokens.length > 0 && layout.lines.length > 0) {
-    const querySet = new Set(queryTokens);
+  // Stage 2: Token-overlap match against non-boilerplate OCR lines (strict vertical proximity)
+  if (coreQueryTokens.length > 0 && layout.lines.length > 0) {
+    const querySet = new Set(coreQueryTokens);
     let best: { span: MatchedOcrSpan; score: number } | null = null;
 
     for (const line of layout.lines) {
-      const lineTokens = splitTokens(line.text);
+      if (isBoilerplateExamLine(line.text)) continue;
+      const cy = (line.y0 + line.y1) / 2;
+      const dy = Math.abs(cy - hintY);
+      // Never hijack an annotation across distant questions
+      if (dy > 165) continue;
+
+      const lineTokens = meaningfulTokens(splitTokens(line.text));
       if (lineTokens.length === 0) continue;
+      const relaxSign = (tok: string) => tok.replace(/^[+-](?=\d)/, '');
+      const lineSet = new Set(lineTokens);
+      const lineRelaxedSet = new Set(lineTokens.map(relaxSign));
       let hits = 0;
       for (const tok of querySet) {
-        if (lineTokens.includes(tok)) hits += 1;
+        if (lineSet.has(tok) || lineRelaxedSet.has(relaxSign(tok))) hits += 1;
       }
       if (hits === 0) continue;
 
       const coverage = hits / querySet.size;
-      // Require meaningful overlap so generic words like "the" don't hijack placement
-      if (coverage < 0.5 && hits < 2) continue;
+      // Require meaningful overlap so generic words never hijack placement
+      if (coverage < 0.6 && hits < 2) continue;
 
-      const cy = (line.y0 + line.y1) / 2;
-      const yPenalty = Math.min(0.6, Math.abs(cy - hintY) / 1000);
+      const yPenalty = (dy / 165) * 1.45;
       const score = coverage * 2 + hits * 0.15 - yPenalty;
 
       if (!best || score > best.score) {
@@ -244,13 +282,14 @@ export function findBestOcrSpan(
     if (best) return best.span;
   }
 
-  // Stage 3: Safe vertical nearest-line snap (within 65 units on 0..1000 scale)
-  if (layout.lines.length > 0) {
+  // Stage 3: Tight vertical nearest-line snap (only when allowed & skipping exam boilerplate)
+  if (allowNearestFallback && layout.lines.length > 0) {
     let nearest: { span: MatchedOcrSpan; dy: number } | null = null;
     for (const line of layout.lines) {
+      if (isBoilerplateExamLine(line.text)) continue;
       const cy = (line.y0 + line.y1) / 2;
       const dy = Math.abs(cy - hintY);
-      if (dy > 65) continue;
+      if (dy > 42) continue;
       if (!nearest || dy < nearest.dy) {
         nearest = {
           dy,
@@ -287,60 +326,63 @@ export function groundAnnotationsWithOcr(
     if (ann.kind === 'graph') {
       return ann;
     }
-    const match = findBestOcrSpan(ann.anchorText, ann.x, ann.y, layout);
+    // Never blindly snap any mark onto an unrelated nearby line if anchorText missed
+    const allowNearestFallback = !ann.anchorText?.trim();
+    const match = findBestOcrSpan(ann.anchorText, ann.x, ann.y, layout, {
+      allowNearestFallback,
+    });
     if (!match) {
       return { ...ann, ocrGrounded: false };
     }
 
-    const cy = clamp((match.y0 + match.y1) / 2, 40, 940);
+    const cy = clamp((match.y0 + match.y1) / 2, 40, 915);
     const boxW = Math.max(24, match.x1 - match.x0);
     const boxH = Math.max(20, match.y1 - match.y0);
 
     if (ann.kind === 'circle') {
-      const cx = clamp((match.x0 + match.x1) / 2, 45, 920);
+      const cx = clamp((match.x0 + match.x1) / 2, 45, 700);
       return {
         ...ann,
         x: cx,
         y: cy,
-        width: clamp(boxW + 24, 48, 420),
-        height: clamp(boxH + 16, 30, 120),
+        width: clamp(boxW + 22, 48, 380),
+        height: clamp(boxH + 14, 28, 100),
         anchorText: ann.anchorText || match.matchedText.slice(0, 100),
         ocrGrounded: true,
       };
     }
 
     if (ann.kind === 'strike' || ann.kind === 'highlight') {
-      const cx = clamp((match.x0 + match.x1) / 2, 45, 920);
+      const cx = clamp((match.x0 + match.x1) / 2, 45, 700);
       return {
         ...ann,
         x: cx,
         y: cy,
-        width: clamp(boxW + 16, 44, 440),
-        height: clamp(boxH + 12, 26, 96),
+        width: clamp(boxW + 14, 44, 400),
+        height: clamp(boxH + 10, 24, 72),
         anchorText: ann.anchorText || match.matchedText.slice(0, 100),
         ocrGrounded: true,
       };
     }
 
     if (ann.kind === 'underline') {
-      const cx = clamp((match.x0 + match.x1) / 2, 45, 920);
+      const cx = clamp((match.x0 + match.x1) / 2, 45, 700);
       return {
         ...ann,
         x: cx,
-        y: clamp(match.y1, 40, 945),
-        width: clamp(boxW + 12, 44, 440),
+        y: clamp(match.y1, 40, 920),
+        width: clamp(boxW + 12, 44, 400),
         anchorText: ann.anchorText || match.matchedText.slice(0, 100),
         ocrGrounded: true,
       };
     }
 
     if (ann.kind === 'tick' || ann.kind === 'cross') {
-      // Place tick/cross cleanly beside the matched line without covering printed text
-      const besideLineX =
-        match.x1 < 640 ? Math.min(690, Math.max(match.x1 + 28, 620)) : Math.min(910, match.x1 + 24);
+      // Sit neatly right beside the matched text/checkbox without flying across diagrams
+      const besideLineX = match.x1 < 680 ? match.x1 + 26 : Math.min(705, match.x1 + 18);
       return {
         ...ann,
-        x: clamp(besideLineX, 40, 920),
+        x: clamp(besideLineX, 45, 705),
         y: cy,
         anchorText: ann.anchorText || match.matchedText.slice(0, 100),
         ocrGrounded: true,
@@ -357,6 +399,138 @@ export function groundAnnotationsWithOcr(
   });
 }
 
+/**
+ * Strips redundant mark-code prefixes and repeated boilerplate from examiner note labels
+ * (e.g. "0/1: Q9: 0/1 – D is incorrect" -> "Q9: D is incorrect").
+ */
+export function cleanNoteLabel(rawLabel: string, markCode?: string): string {
+  let text = (rawLabel || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+
+  const cleanCode = (markCode || '').trim();
+  if (cleanCode) {
+    const escaped = cleanCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Remove leading "0/1:" or "B1 -"
+    text = text.replace(new RegExp(`^${escaped}\\s*[:\\-–—]\\s*`, 'i'), '');
+    // Remove duplicate "Q9: 0/1 –" style mid-prefix
+    text = text.replace(
+      new RegExp(`^(Q\\s*\\d+[a-z()0-9]*\\s*[:\\-–—]\\s*)${escaped}\\s*[:\\-–—]\\s*`, 'i'),
+      '$1'
+    );
+  }
+  return text.trim();
+}
+
+const MARK_PRIORITY: Record<ExaminerAnnotation['kind'], number> = {
+  strike: 6,
+  circle: 5,
+  cross: 4,
+  tick: 4,
+  underline: 3,
+  highlight: 2,
+  stamp: 1,
+  note: 0,
+  graph: 7,
+};
+
+function normKey(val?: string): string {
+  return (val || '').toLowerCase().replace(/[^a-z0-9/]+/g, '').trim();
+}
+
+/**
+ * Collapses redundant overlapping marks and duplicate margin notes emitted for the same line/question.
+ */
+export function dedupeAnnotations(
+  annotations: ExaminerAnnotation[]
+): ExaminerAnnotation[] {
+  const keptMarks: ExaminerAnnotation[] = [];
+  const keptNotes: ExaminerAnnotation[] = [];
+  const keptOthers: ExaminerAnnotation[] = [];
+  const seenNoteText = new Set<string>();
+
+  const cleaned = annotations.map((ann) => ({
+    ...ann,
+    label: ann.kind === 'note' ? cleanNoteLabel(ann.label, ann.markCode) : ann.label.trim(),
+  }));
+
+  for (const ann of cleaned) {
+    if (ann.kind === 'graph') {
+      keptOthers.push(ann);
+      continue;
+    }
+
+    if (ann.kind === 'stamp') {
+      const codeKey = normKey(ann.markCode || ann.label);
+      const dupStamp = keptOthers.find(
+        (other) =>
+          other.kind === 'stamp' &&
+          Math.abs(other.y - ann.y) <= 55 &&
+          (!codeKey || normKey(other.markCode || other.label) === codeKey)
+      );
+      if (!dupStamp) keptOthers.push(ann);
+      continue;
+    }
+
+    if (ann.kind === 'note') {
+      const textNorm = normKey(ann.label);
+      if (!textNorm) continue;
+      if (seenNoteText.has(textNorm)) continue;
+
+      const existingIdx = keptNotes.findIndex(
+        (other) =>
+          other.tone === ann.tone &&
+          Math.abs(other.y - ann.y) <= 46 &&
+          (normKey(other.markCode) === normKey(ann.markCode) || !other.markCode || !ann.markCode)
+      );
+      if (existingIdx >= 0) {
+        // Keep the more informative (longer) note
+        if (ann.label.length > keptNotes[existingIdx].label.length) {
+          seenNoteText.delete(normKey(keptNotes[existingIdx].label));
+          keptNotes[existingIdx] = ann;
+          seenNoteText.add(textNorm);
+        }
+        continue;
+      }
+      seenNoteText.add(textNorm);
+      keptNotes.push(ann);
+      continue;
+    }
+
+    // Primary marks (tick, cross, circle, strike, underline, highlight)
+    const codeKey = normKey(ann.markCode);
+    const anchorKey = normKey(ann.anchorText);
+    const dupIdx = keptMarks.findIndex((other) => {
+      if (other.tone !== ann.tone) return false;
+      const closeY = Math.abs(other.y - ann.y) <= 45;
+      if (!closeY) return false;
+      const sameCode = Boolean(codeKey && codeKey === normKey(other.markCode));
+      const sameAnchor = Boolean(anchorKey && anchorKey === normKey(other.anchorText));
+      const nearXY = Math.abs(other.x - ann.x) <= 75;
+      return sameCode || sameAnchor || (nearXY && other.kind === ann.kind);
+    });
+
+    if (dupIdx >= 0) {
+      const prev = keptMarks[dupIdx];
+      const prevScore = (MARK_PRIORITY[prev.kind] ?? 0) + (prev.ocrGrounded ? 1.5 : 0);
+      const nextScore = (MARK_PRIORITY[ann.kind] ?? 0) + (ann.ocrGrounded ? 1.5 : 0);
+      if (nextScore > prevScore) {
+        keptMarks[dupIdx] = {
+          ...ann,
+          markCode: ann.markCode || prev.markCode,
+          label: ann.label.length >= prev.label.length ? ann.label : prev.label,
+        };
+      } else if (!prev.markCode && ann.markCode) {
+        keptMarks[dupIdx] = { ...prev, markCode: ann.markCode };
+      }
+      continue;
+    }
+
+    keptMarks.push(ann);
+  }
+
+  return [...keptMarks, ...keptOthers, ...keptNotes];
+}
+
 export function countGroundedAnnotations(
   annotations: ExaminerAnnotation[]
 ): { grounded: number; total: number } {
@@ -366,3 +540,4 @@ export function countGroundedAnnotations(
   }
   return { grounded, total: annotations.length };
 }
+

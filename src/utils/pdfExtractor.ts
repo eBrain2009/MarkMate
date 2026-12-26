@@ -234,10 +234,16 @@ export async function rasterizeImageToAiJpegDataUrl(
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/jpeg', 0.74));
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.74);
+      canvas.width = 0;
+      canvas.height = 0;
+      img.src = '';
+      resolve(dataUrl);
     };
-    img.onerror = () =>
+    img.onerror = () => {
+      img.src = '';
       reject(new Error('Failed to load page image for AI inspection.'));
+    };
     img.src = imageUrl;
   });
 }

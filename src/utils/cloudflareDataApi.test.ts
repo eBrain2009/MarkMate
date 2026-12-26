@@ -407,4 +407,245 @@ test('Cloudflare data API blocks non-owner from saving checks or toggling share 
   assert.equal(wroteAnything, false);
 });
 
+test('Atomic D1 credit reservation prevents concurrent race conditions past checks_limit and refunds cleanly', async () => {
+  const {
+    reserveUserCheckCreditsInD1,
+    refundUserCheckCreditsInD1,
+  } = await import('./cloudflareDataApi.ts');
+
+  const userState = {
+    uid: 'uid_race',
+    email: 'race@example.com',
+    display_name: 'Race Tester',
+    handle: 'race',
+    bio: '',
+    specialty_boards_json: '[]',
+    accent_theme: 'slate',
+    plan_id: 'starter_free',
+    plan_name: 'Free Tier',
+    price_usd_monthly: 0,
+    checks_limit: 15,
+    checks_used: 13,
+    billing_cycle_start: '2026-12-01T00:00:00.000Z',
+    billing_cycle_end: '2027-01-01T00:00:00.000Z',
+    subscription_status: 'active',
+    dodo_session_id: null,
+    created_at: '2026-12-01T00:00:00.000Z',
+    updated_at: '2026-12-01T00:00:00.000Z',
+  };
+
+  const db: D1DatabaseLike = {
+    prepare(sql: string): D1PreparedStatementLike {
+      let args: unknown[] = [];
+      const stmt: D1PreparedStatementLike = {
+        bind(...values: unknown[]) {
+          args = values;
+          return stmt;
+        },
+        all: async <T>() => ({ results: [] as T[] }),
+        first: async <T>() => {
+          if (sql.includes('FROM user_profiles')) {
+            return { ...userState } as T;
+          }
+          return null;
+        },
+        run: async () => {
+          // Simulate atomic SQLite single-writer conditional UPDATE
+          if (sql.includes('checks_used = checks_used +')) {
+            const count = Number(args[0]) || 1;
+            if (userState.checks_used + count <= userState.checks_limit) {
+              userState.checks_used += count;
+              userState.subscription_status =
+                userState.checks_used >= userState.checks_limit
+                  ? 'limit_reached'
+                  : 'active';
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (sql.includes('MAX(0, checks_used -')) {
+            const count = Number(args[0]) || 1;
+            userState.checks_used = Math.max(0, userState.checks_used - count);
+            if (userState.checks_used < userState.checks_limit) {
+              userState.subscription_status = 'active';
+            }
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+      return stmt;
+    },
+  };
+
+  const user = {
+    uid: 'uid_race',
+    email: 'race@example.com',
+    emailVerified: true,
+    displayName: 'Race Tester',
+  };
+
+  // Fire 6 concurrent reservations when only 2 credits remain
+  const results = await Promise.all(
+    Array.from({ length: 6 }, () => reserveUserCheckCreditsInD1(db, user, 1))
+  );
+
+  const succeeded = results.filter((r) => r.ok);
+  const rejected = results.filter((r) => !r.ok);
+  assert.equal(succeeded.length, 2, 'Exactly 2 concurrent requests may succeed');
+  assert.equal(rejected.length, 4, 'Remaining 4 concurrent requests must return 402');
+  assert.equal(userState.checks_used, 15);
+  assert.equal(userState.subscription_status, 'limit_reached');
+
+  // Refund 1 failed AI check and confirm credit returns and status reactivates
+  await refundUserCheckCreditsInD1(db, user.uid, 1);
+  assert.equal(userState.checks_used, 14);
+  assert.equal(userState.subscription_status, 'active');
+});
+
+test('POST /api/storage/papers/:id/checks claims single-use reservation without double-charging and blocks replay', async () => {
+  const { recordCheckReservationLedgerInD1 } = await import('./cloudflareDataApi.ts');
+
+  const userState = {
+    uid: 'uid_owner',
+    email: 'owner@example.com',
+    display_name: 'Owner',
+    handle: 'owner',
+    bio: '',
+    specialty_boards_json: '[]',
+    accent_theme: 'slate',
+    plan_id: 'starter_free',
+    plan_name: 'Free Tier',
+    price_usd_monthly: 0,
+    checks_limit: 15,
+    checks_used: 5,
+    billing_cycle_start: '2026-12-01T00:00:00.000Z',
+    billing_cycle_end: '2027-01-01T00:00:00.000Z',
+    subscription_status: 'active',
+    dodo_session_id: null,
+    created_at: '2026-12-01T00:00:00.000Z',
+    updated_at: '2026-12-01T00:00:00.000Z',
+  };
+
+  const ledger = new Map<string, { user_id: string; page_number: number; sources_count: number; paper_id: string }>();
+
+  const db: D1DatabaseLike = {
+    prepare(sql: string): D1PreparedStatementLike {
+      let args: unknown[] = [];
+      const stmt: D1PreparedStatementLike = {
+        bind(...values: unknown[]) {
+          args = values;
+          return stmt;
+        },
+        all: async <T>() => ({ results: [] as T[] }),
+        first: async <T>() => {
+          if (sql.includes('FROM papers')) {
+            return {
+              id: 'paper-forked',
+              owner_id: 'uid_owner',
+              title: 'Forked Copy',
+              board: 'Edexcel',
+              paper_code: 'WPH11',
+              is_community_shared: 0,
+              mark_scheme_summary: '',
+            } as T;
+          }
+          if (sql.includes('FROM user_profiles')) {
+            return { ...userState } as T;
+          }
+          return null;
+        },
+        run: async () => {
+          if (sql.includes('INSERT INTO check_ledger') && sql.includes('-1')) {
+            const id = String(args[0]);
+            ledger.set(id, {
+              user_id: String(args[1]),
+              paper_id: String(args[2]),
+              page_number: Number(args[6]),
+              sources_count: -1,
+            });
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (sql.includes('UPDATE check_ledger') && sql.includes('sources_count = -1')) {
+            const id = String(args[8]);
+            const uid = String(args[9]);
+            const pageNum = Number(args[10]);
+            const row = ledger.get(id);
+            if (row && row.user_id === uid && row.page_number === pageNum && row.sources_count === -1) {
+              row.paper_id = String(args[0]);
+              row.sources_count = Number(args[7]);
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
+          }
+          if (sql.includes('checks_used = checks_used +')) {
+            const count = Number(args[0]) || 1;
+            if (userState.checks_used + count <= userState.checks_limit) {
+              userState.checks_used += count;
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
+          }
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+      return stmt;
+    },
+  };
+
+  // Issue a reservation originally tied to Alice's paper before forking
+  const reservationId = await recordCheckReservationLedgerInD1(db, {
+    userUid: 'uid_owner',
+    paperId: 'paper-original',
+    paperTitle: 'Original Shared Paper',
+    board: 'Edexcel',
+    paperCode: 'WPH11',
+    pageNumber: 3,
+    scoreAwarded: 4,
+    scoreTotal: 5,
+  });
+
+  // First save to forked paper claims the reservation -> checks_used stays at 5 (no double-charge)
+  const res1 = await handleCloudflareDataRequest({
+    request: new Request('https://markmate.dev/api/storage/papers/paper-forked/checks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pages: [{ pageNumber: 3, pageScoreAwarded: 4, pageScoreTotal: 5, reservationId }],
+      }),
+    }),
+    pathname: '/api/storage/papers/paper-forked/checks',
+    method: 'POST',
+    env: { DB: db },
+    verifyUser: async () => ({ uid: 'uid_owner', email: 'owner@example.com', emailVerified: true }),
+  });
+  assert.ok(res1);
+  assert.equal(res1.status, 200);
+  const body1 = (await res1.json()) as { checksUsed: number; creditsCharged: number };
+  assert.equal(body1.checksUsed, 5);
+  assert.equal(body1.creditsCharged, 0);
+  assert.equal(ledger.get(reservationId)?.paper_id, 'paper-forked');
+
+  // Replaying the same reservationId must NOT claim it again -> charges 1 new credit
+  const res2 = await handleCloudflareDataRequest({
+    request: new Request('https://markmate.dev/api/storage/papers/paper-forked/checks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pages: [{ pageNumber: 3, pageScoreAwarded: 4, pageScoreTotal: 5, reservationId }],
+      }),
+    }),
+    pathname: '/api/storage/papers/paper-forked/checks',
+    method: 'POST',
+    env: { DB: db },
+    verifyUser: async () => ({ uid: 'uid_owner', email: 'owner@example.com', emailVerified: true }),
+  });
+  assert.ok(res2);
+  assert.equal(res2.status, 200);
+  const body2 = (await res2.json()) as { checksUsed: number; creditsCharged: number };
+  assert.equal(body2.checksUsed, 6);
+  assert.equal(body2.creditsCharged, 1);
+});
+
+
 

@@ -331,6 +331,7 @@ export async function cfSaveChecks(params: {
     criteria: MarkingCriterion[];
     pageScoreAwarded: number;
     pageScoreTotal: number;
+    reservationId?: string;
   }>;
 }): Promise<{ checkedAt: string; updatedPaper: PastPaper }> {
   const res = await apiJson<{
@@ -350,6 +351,7 @@ export async function cfSaveChecks(params: {
         criteria: p.criteria,
         pageScoreAwarded: p.pageScoreAwarded,
         pageScoreTotal: p.pageScoreTotal,
+        ...(p.reservationId ? { reservationId: p.reservationId } : {}),
       })),
     },
   });

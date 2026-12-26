@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ExaminerAnnotation, PageOcrLayout } from '../types';
 import {
+  cleanNoteLabel,
   countGroundedAnnotations,
+  dedupeAnnotations,
   findBestOcrSpan,
   formatOcrPromptMap,
   groundAnnotationsWithOcr,
+  isBoilerplateExamLine,
   sanitizeOcrLayout,
 } from './ocrGrounding';
 
@@ -140,10 +143,10 @@ test('groundAnnotationsWithOcr snaps circles, underlines, ticks, and notes accur
   assert.equal(grounded[1].x, 246);
   assert.equal(grounded[1].y, 384);
 
-  // Tick snaps vertically to F = ma line (y=222) and sits cleanly right of working
+  // Tick snaps vertically to F = ma line (y=222) and sits neatly beside it without flying across diagrams
   assert.equal(grounded[2].ocrGrounded, true);
   assert.equal(grounded[2].y, 222);
-  assert.ok(grounded[2].x >= 620);
+  assert.equal(grounded[2].x, 222);
 
   // Distant floating note stays ungrounded without snapping to wrong question
   assert.equal(grounded[3].ocrGrounded, false);
@@ -184,11 +187,133 @@ test('groundAnnotationsWithOcr snaps strike and highlight marks around matched w
   assert.equal(grounded[0].ocrGrounded, true);
   assert.equal(grounded[0].x, 246);
   assert.equal(grounded[0].y, 372);
-  assert.equal(grounded[0].width, 60);
+  assert.equal(grounded[0].width, 58);
   assert.equal(grounded[0].correction, 'm/s²');
 
   assert.equal(grounded[1].ocrGrounded, true);
   assert.equal(grounded[1].x, 158);
   assert.equal(grounded[1].y, 222);
-  assert.equal(grounded[1].width, 92);
+  assert.equal(grounded[1].width, 90);
+});
+
+test('isBoilerplateExamLine filters exam headers, footers, margins, and barcodes', () => {
+  assert.equal(isBoilerplateExamLine('DO NOT WRITE IN THIS AREA'), true);
+  assert.equal(isBoilerplateExamLine('TOTAL FOR SECTION A = 10 MARKS'), true);
+  assert.equal(isBoilerplateExamLine('(Total for Question 10 = 1 mark)'), true);
+  assert.equal(isBoilerplateExamLine('PMT'), true);
+  assert.equal(isBoilerplateExamLine('P 6 2 5 9 1 R A 0 6 2 8'), true);
+  assert.equal(isBoilerplateExamLine('D The ball is thrown upwards'), false);
+  assert.equal(isBoilerplateExamLine('a = -4.2 m/s'), false);
+});
+
+test('findBestOcrSpan never snaps onto boilerplate lines or distant questions', () => {
+  const mcqLayout: PageOcrLayout = {
+    words: [
+      { text: 'ball', x0: 200, y0: 450, x1: 245, y1: 472 },
+      { text: 'displacement', x0: 260, y0: 450, x1: 380, y1: 472 },
+    ],
+    lines: [
+      { id: 'L1', text: '9 Which of the following describes the motion of the ball?', x0: 70, y0: 240, x1: 640, y1: 262 },
+      { id: 'L2', text: '10 Which of the following graphs of displacement of the ball?', x0: 70, y0: 450, x1: 660, y1: 472 },
+      { id: 'L3', text: 'TOTAL FOR SECTION A = 10 MARKS', x0: 400, y0: 905, x1: 780, y1: 928 },
+      { id: 'L4', text: 'DO NOT WRITE IN THIS AREA', x0: 940, y0: 450, x1: 990, y1: 650 },
+      { id: 'L5', text: 'PMT', x0: 940, y0: 8, x1: 990, y1: 28 },
+    ],
+  };
+
+  // Q9 hint (y=245) must not jump down to Q10 line (y=461, dy=216 > 165)
+  const crossQ = findBestOcrSpan('displacement of the ball', 300, 245, mcqLayout);
+  assert.equal(crossQ, null);
+
+  // Near boilerplate lines must never snap via overlap or nearest_line
+  const boilerplateSnap = findBestOcrSpan('section marks', 500, 916, mcqLayout);
+  assert.equal(boilerplateSnap, null);
+
+  const nearMarginBoilerplate = findBestOcrSpan(undefined, 950, 916, mcqLayout);
+  assert.equal(nearMarginBoilerplate, null);
+});
+
+test('groundAnnotationsWithOcr does not hijack circle, strike, or highlight when anchorText misses', () => {
+  const raw: ExaminerAnnotation[] = [
+    {
+      id: 'c-miss',
+      kind: 'circle',
+      label: 'Missing unit',
+      x: 200,
+      y: 222,
+      tone: 'deducted',
+      anchorText: 'xyzzy nonexistent token',
+    },
+    {
+      id: 's-miss',
+      kind: 'strike',
+      label: 'Wrong option',
+      x: 200,
+      y: 222,
+      tone: 'deducted',
+      anchorText: 'unmatched phrase here',
+    },
+    {
+      id: 'h-miss',
+      kind: 'highlight',
+      label: 'Key fact',
+      x: 200,
+      y: 222,
+      tone: 'awarded',
+      anchorText: 'totally absent equation',
+    },
+  ];
+
+  const grounded = groundAnnotationsWithOcr(raw, SAMPLE_LAYOUT);
+  for (const ann of grounded) {
+    assert.equal(ann.ocrGrounded, false);
+    assert.equal(ann.x, 200);
+    assert.equal(ann.y, 222);
+  }
+});
+
+test('cleanNoteLabel strips duplicate mark-code and question prefixes', () => {
+  assert.equal(
+    cleanNoteLabel('0/1: Q9: 0/1 – D is incorrect', '0/1'),
+    'Q9: D is incorrect'
+  );
+  assert.equal(
+    cleanNoteLabel('B1 - Correct choice C', 'B1'),
+    'Correct choice C'
+  );
+  assert.equal(
+    cleanNoteLabel('  Positive velocity means dropped  ', '0/1'),
+    'Positive velocity means dropped'
+  );
+});
+
+test('dedupeAnnotations collapses overlapping Q9 and Q10 marks and duplicate notes', () => {
+  const raw: ExaminerAnnotation[] = [
+    // Q9 duplicates (same deducted tone within 45 Y, overlapping code/anchor)
+    { id: 'q9-cross', kind: 'cross', markCode: '0/1', label: 'Wrong option', x: 500, y: 360, tone: 'deducted', anchorText: 'D' },
+    { id: 'q9-circle', kind: 'circle', markCode: '0/1', label: 'Incorrect choice D', x: 480, y: 370, tone: 'deducted', anchorText: 'D' },
+    { id: 'q9-strike', kind: 'strike', markCode: '0/1', label: 'Wrong option D', x: 485, y: 365, tone: 'deducted', anchorText: 'D' },
+    { id: 'q9-note-short', kind: 'note', markCode: '0/1', label: '0/1: D is wrong', x: 740, y: 360, tone: 'deducted' },
+    { id: 'q9-note-long', kind: 'note', markCode: '0/1', label: '0/1: Q9: 0/1 – D is incorrect. Smaller rebound area means B.', x: 740, y: 372, tone: 'deducted' },
+    // Q10 duplicates (same awarded tone)
+    { id: 'q10-hl', kind: 'highlight', markCode: 'B1', label: 'Correct option C', x: 300, y: 800, tone: 'awarded', anchorText: 'C' },
+    { id: 'q10-tick', kind: 'tick', markCode: 'B1', label: 'Correct option C', x: 310, y: 805, tone: 'awarded', anchorText: 'C' },
+    { id: 'q10-note', kind: 'note', markCode: 'B1', label: 'B1: Q10: B1 - Correct choice C.', x: 740, y: 802, tone: 'awarded' },
+  ];
+
+  const deduped = dedupeAnnotations(raw);
+  const q9Marks = deduped.filter((a) => a.kind !== 'note' && a.tone === 'deducted');
+  const q9Notes = deduped.filter((a) => a.kind === 'note' && a.tone === 'deducted');
+  const q10Marks = deduped.filter((a) => a.kind !== 'note' && a.tone === 'awarded');
+  const q10Notes = deduped.filter((a) => a.kind === 'note' && a.tone === 'awarded');
+
+  assert.equal(q9Marks.length, 1);
+  assert.equal(q9Marks[0].kind, 'strike');
+  assert.equal(q9Notes.length, 1);
+  assert.equal(q9Notes[0].label, 'Q9: D is incorrect. Smaller rebound area means B.');
+
+  assert.equal(q10Marks.length, 1);
+  assert.equal(q10Marks[0].kind, 'tick');
+  assert.equal(q10Notes.length, 1);
+  assert.equal(q10Notes[0].label, 'Q10: Correct choice C.');
 });

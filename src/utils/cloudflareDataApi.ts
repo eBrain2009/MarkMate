@@ -247,6 +247,136 @@ export async function persistProActivationToD1(
   return true;
 }
 
+export type CreditReserveResult =
+  | { ok: true; checksUsed: number; checksLimit: number }
+  | { ok: false; status: 402; error: string };
+
+/**
+ * Atomically reserves `count` check credits for a user in Cloudflare D1 using a
+ * single conditional UPDATE so concurrent requests cannot race past checks_limit.
+ */
+export async function reserveUserCheckCreditsInD1(
+  db: NonNullable<CloudflareStorageEnv['DB']>,
+  user: VerifiedDataUser,
+  count = 1
+): Promise<CreditReserveResult> {
+  const safeCount = Math.max(1, Math.min(60, Math.floor(count)));
+  const userRow = await ensureUserRowInD1(db, user);
+  const now = new Date().toISOString();
+
+  const updateRes = await db
+    .prepare(
+      `UPDATE user_profiles
+       SET checks_used = checks_used + ?,
+           subscription_status = CASE WHEN checks_used + ? >= checks_limit THEN 'limit_reached' ELSE 'active' END,
+           updated_at = ?
+       WHERE uid = ? AND (checks_used + ?) <= checks_limit`
+    )
+    .bind(safeCount, safeCount, now, user.uid, safeCount)
+    .run();
+
+  const changes =
+    typeof updateRes?.meta?.changes === 'number' ? updateRes.meta.changes : null;
+
+  if (changes !== null) {
+    if (changes !== 1) {
+      return {
+        ok: false,
+        status: 402,
+        error: 'Monthly check credit limit reached.',
+      };
+    }
+  } else if (userRow.checks_used + safeCount > userRow.checks_limit) {
+    return {
+      ok: false,
+      status: 402,
+      error: 'Monthly check credit limit reached.',
+    };
+  }
+
+  const fresh = await db
+    .prepare(`SELECT checks_used, checks_limit FROM user_profiles WHERE uid = ? LIMIT 1`)
+    .bind(user.uid)
+    .first<{ checks_used: number; checks_limit: number }>();
+
+  return {
+    ok: true,
+    checksUsed: Number(fresh?.checks_used ?? userRow.checks_used + safeCount),
+    checksLimit: Number(fresh?.checks_limit ?? userRow.checks_limit),
+  };
+}
+
+/**
+ * Cleanly refunds `count` previously reserved check credits in D1 when an AI
+ * request fails, times out, or returns invalid/incomplete output.
+ */
+export async function refundUserCheckCreditsInD1(
+  db: NonNullable<CloudflareStorageEnv['DB']>,
+  userUid: string,
+  count = 1
+): Promise<void> {
+  const safeCount = Math.max(1, Math.min(60, Math.floor(count)));
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `UPDATE user_profiles
+       SET checks_used = MAX(0, checks_used - ?),
+           subscription_status = CASE WHEN MAX(0, checks_used - ?) < checks_limit THEN 'active' ELSE subscription_status END,
+           updated_at = ?
+       WHERE uid = ?`
+    )
+    .bind(safeCount, safeCount, now, userUid)
+    .run();
+}
+
+/**
+ * Records a single-use server-issued credit reservation in check_ledger
+ * (marked with sources_count = -1) so saving the annotated page later
+ * claims this reservation instead of double-charging user_profiles.checks_used.
+ */
+export async function recordCheckReservationLedgerInD1(
+  db: NonNullable<CloudflareStorageEnv['DB']>,
+  params: {
+    userUid: string;
+    paperId: string;
+    paperTitle: string;
+    board: string;
+    paperCode: string;
+    pageNumber: number;
+    scoreAwarded: number;
+    scoreTotal: number;
+  }
+): Promise<string> {
+  const safePaperId = sanitizeStorageKeySegment(params.paperId, 96);
+  const safePage = Math.max(1, Math.min(60, Math.floor(params.pageNumber)));
+  const id = sanitizeStorageKeySegment(
+    `chk-rsv-${Date.now()}-${safePage}-${Math.random().toString(36).slice(2, 10)}`,
+    96
+  );
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT INTO check_ledger (
+        id, user_id, paper_id, paper_title, board, paper_code,
+        page_number, checked_at, score_awarded, score_total, sources_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, -1)`
+    )
+    .bind(
+      id,
+      params.userUid,
+      safePaperId,
+      String(params.paperTitle || 'Past Paper').slice(0, 200),
+      String(params.board || 'Cambridge CAIE').slice(0, 80),
+      String(params.paperCode || '').slice(0, 60),
+      safePage,
+      now,
+      Math.max(0, Math.round(Number(params.scoreAwarded) || 0)),
+      Math.max(0, Math.round(Number(params.scoreTotal) || 0))
+    )
+    .run();
+  return id;
+}
+
 async function ensureUserRowInD1(
   db: NonNullable<CloudflareStorageEnv['DB']>,
   user: VerifiedDataUser,
@@ -673,15 +803,6 @@ export async function handleCloudflareDataRequest(params: {
       return jsonRes({ error: 'At least one checked page is required.' }, 400);
     }
 
-    const userRow = await ensureUserRowInD1(db, user);
-    const remaining = Math.max(0, userRow.checks_limit - userRow.checks_used);
-    if (remaining < pageInputs.length) {
-      return jsonRes(
-        { error: 'Monthly check credit limit reached.' },
-        402
-      );
-    }
-
     const now = new Date().toISOString();
     const sources = Array.isArray(body?.markSchemeSources)
       ? body.markSchemeSources.slice(0, 12)
@@ -692,8 +813,66 @@ export async function handleCloudflareDataRequest(params: {
         : paperRow.mark_scheme_summary;
 
     const savedPages: Array<{ pageNumber: number; annotatedImageUrl?: string }> = [];
+    let latestChecksUsed: number | null = null;
+    let newlyChargedCount = 0;
+
     for (const p of pageInputs) {
       const pageNum = Math.max(1, Math.min(60, Math.floor(Number(p.pageNumber) || 1)));
+      const rawReservationId =
+        typeof (p as { reservationId?: unknown }).reservationId === 'string'
+          ? sanitizeStorageKeySegment(
+              (p as { reservationId: string }).reservationId,
+              96
+            )
+          : '';
+      const scoreAwarded = Math.max(0, Math.round(Number(p.pageScoreAwarded) || 0));
+      const scoreTotal = Math.max(0, Math.round(Number(p.pageScoreTotal) || 0));
+
+      let claimedReservation = false;
+      if (rawReservationId.startsWith('chk-rsv-')) {
+        const claimRes = await db
+          .prepare(
+            `UPDATE check_ledger
+             SET paper_id = ?, paper_title = ?, board = ?, paper_code = ?, checked_at = ?,
+                 score_awarded = ?, score_total = ?, sources_count = ?
+             WHERE id = ? AND user_id = ? AND page_number = ? AND sources_count = -1`
+          )
+          .bind(
+            paperId,
+            paperRow.title,
+            paperRow.board,
+            paperRow.paper_code,
+            now,
+            scoreAwarded,
+            scoreTotal,
+            sources.length,
+            rawReservationId,
+            user.uid,
+            pageNum
+          )
+          .run();
+        const claimChanges =
+          typeof claimRes?.meta?.changes === 'number'
+            ? claimRes.meta.changes
+            : null;
+        claimedReservation = claimChanges === 1;
+      }
+
+      if (!claimedReservation) {
+        const reserved = await reserveUserCheckCreditsInD1(db, user, 1);
+        if (!reserved.ok) {
+          if (savedPages.length === 0) {
+            return jsonRes(
+              { error: reserved.error, code: 'OUT_OF_CREDITS' },
+              402
+            );
+          }
+          break;
+        }
+        latestChecksUsed = reserved.checksUsed;
+        newlyChargedCount += 1;
+      }
+
       let annotatedKey: string | null = null;
       let annotatedUrl: string | undefined;
 
@@ -714,8 +893,6 @@ export async function handleCloudflareDataRequest(params: {
       const criteriaJson = JSON.stringify(
         Array.isArray(p.criteria) ? p.criteria.slice(0, 40) : []
       );
-      const scoreAwarded = Math.max(0, Math.round(Number(p.pageScoreAwarded) || 0));
-      const scoreTotal = Math.max(0, Math.round(Number(p.pageScoreTotal) || 0));
 
       await db
         .prepare(
@@ -746,43 +923,44 @@ export async function handleCloudflareDataRequest(params: {
         )
         .run();
 
-      const ledgerId = sanitizeStorageKeySegment(
-        `chk-${Date.now()}-${pageNum}-${Math.random().toString(36).slice(2, 6)}`,
-        96
-      );
-      await db
-        .prepare(
-          `INSERT INTO check_ledger (
-            id, user_id, paper_id, paper_title, board, paper_code,
-            page_number, checked_at, score_awarded, score_total, sources_count
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .bind(
-          ledgerId,
-          user.uid,
-          paperId,
-          paperRow.title,
-          paperRow.board,
-          paperRow.paper_code,
-          pageNum,
-          now,
-          scoreAwarded,
-          scoreTotal,
-          sources.length
-        )
-        .run();
+      if (!claimedReservation) {
+        const ledgerId = sanitizeStorageKeySegment(
+          `chk-${Date.now()}-${pageNum}-${Math.random().toString(36).slice(2, 6)}`,
+          96
+        );
+        await db
+          .prepare(
+            `INSERT INTO check_ledger (
+              id, user_id, paper_id, paper_title, board, paper_code,
+              page_number, checked_at, score_awarded, score_total, sources_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            ledgerId,
+            user.uid,
+            paperId,
+            paperRow.title,
+            paperRow.board,
+            paperRow.paper_code,
+            pageNum,
+            now,
+            scoreAwarded,
+            scoreTotal,
+            sources.length
+          )
+          .run();
+      }
 
       savedPages.push({ pageNumber: pageNum, annotatedImageUrl: annotatedUrl });
     }
 
-    const nextUsed = userRow.checks_used + pageInputs.length;
-    const nextStatus = nextUsed >= userRow.checks_limit ? 'limit_reached' : 'active';
-    await db
-      .prepare(
-        `UPDATE user_profiles SET checks_used = ?, subscription_status = ?, updated_at = ? WHERE uid = ?`
-      )
-      .bind(nextUsed, nextStatus, now, user.uid)
-      .run();
+    if (latestChecksUsed === null) {
+      const freshRow = await db
+        .prepare(`SELECT checks_used FROM user_profiles WHERE uid = ? LIMIT 1`)
+        .bind(user.uid)
+        .first<{ checks_used: number }>();
+      latestChecksUsed = Number(freshRow?.checks_used ?? 0);
+    }
 
     await db
       .prepare(
@@ -799,7 +977,8 @@ export async function handleCloudflareDataRequest(params: {
     return jsonRes({
       ok: true,
       checkedAt: now,
-      checksUsed: nextUsed,
+      checksUsed: latestChecksUsed,
+      creditsCharged: newlyChargedCount,
       savedPages,
     });
   }
