@@ -843,8 +843,17 @@ export async function runExaminerCheckWithWebSearch(params: {
         ].join('\n')
       : '',
     params.focusNote ? `Student note: ${params.focusNote}` : '',
+    `--- PLAIN, CLEAR FEEDBACK STYLE (IMPORTANT) ---`,
+    `- Keep explanations simple and direct — never overcomplicate or sound like a textbook.`,
+    `- Use everyday student language: say clearly WHY it is a mistake in 1 short sentence, then show the right fix.`,
+    `- Never stack extra jargon or write long paragraphs.`,
+    `- For wrong answers/steps (tone 'deducted'): write 'label' as a simple 1-sentence reason (<= 14 words, e.g. "Rebound is shorter, so ball lands lower — not higher.") and put the exact fix in 'correction' (e.g. "Option B" or "m/s²" or "+3").`,
+    `- For correct answers/steps (tone 'awarded'): keep 'label' short and encouraging (e.g. "Correct formula and substitution.").`,
+    `- For every item in 'criteria', format 'examinerNote' strictly as short labelled lines:`,
+    `  * If wrong or partial: "Why: <1 short plain sentence explaining the exact mistake>\\nFix: <concise correct answer or step>"`,
+    `  * If full marks: "Why: <short plain confirmation>"`,
+    `--- END FEEDBACK STYLE ---`,
     `Return valid JSON matching the schema with authentic, human-like examiner annotations on a 0..1000 coordinate grid (x left 0 to right 1000, y top 0 to bottom 1000):`,
-    `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural (e.g. "Good method", "Sign slip: −(−3) = +3", "Missing unit (m/s²)", "Give final answer to 3 s.f.").`,
     `- STRICT ANTI-CLUTTER RULE: Emit AT MOST ONE primary mark ('tick', 'cross', 'strike', 'circle', 'underline', or 'highlight') per distinct step or MCQ question. NEVER stack a cross + circle + strike + highlight on the same line or question.`,
     `- MULTIPLE-CHOICE (MCQ) RULE: For MCQ questions (A/B/C/D checkboxes), place ONE single 'tick' (correct) or 'cross' (incorrect) directly beside the student's selected option/checkbox (anchorText set to the exact chosen option text), plus AT MOST ONE concise 'note' (<= 14 words) explaining why. Do NOT circle the next question, do NOT highlight blank margins, and do NOT emit duplicate notes repeating the markCode.`,
     `- NEVER place any annotation on exam headers, footers, barcodes, 'PMT', 'TOTAL FOR SECTION', or 'DO NOT WRITE IN THIS AREA' margins.`,
@@ -854,10 +863,10 @@ export async function runExaminerCheckWithWebSearch(params: {
     `- Place 'circle' annotations (width 100-240, height 28-52) directly around a larger error expression only when 'strike' doesn't fit.`,
     `- Place 'underline' annotations directly under key phrases, formulas, or final answers.`,
     `- Place 'cross' annotations with markCode ('A0', 'M0', '0/1') neatly beside incorrect answers.`,
-    `- Margin 'note' annotations must be <= 14 words, specific, and must NOT repeat the markCode or 'Q9: 0/1 -' prefix inside 'label'.`,
+    `- Margin 'note' annotations must be <= 14 words, plain English, and must NOT repeat the markCode or 'Q9: 0/1 -' prefix inside 'label'.`,
     `- Use 'stamp' annotations sparingly (max 1 per question, e.g. '3/4' or '1/1', placed beside the question's total line).`,
     `- When a question asks to sketch, plot, or interpret a graph (or the student drew an incorrect curve/intercept/asymptote), add a 'graph' annotation (width 340, height 215, placed in clear open space beside or below the question) with 'graphSpec' containing title, xLabel, yLabel, xMin, xMax, yMin, yMax, series (safe expression in x like "x^2 - 4x + 3", "sin(x)", "1/x", or explicit points), keyPoints (vertex/intercepts), and asymptotes.`,
-    `Also return a per-question 'criteria' array with awardedMarks, maxMarks, schemePoints, and examinerNote.`,
+    `Also return a per-question 'criteria' array with awardedMarks, maxMarks, schemePoints (short plain bullet points), and examinerNote (using the Why/Fix format above).`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -1021,11 +1030,12 @@ export async function annotatePaperPageBatch(params: {
     hasAnyOcr
       ? `- Each page below may include an OCR TEXT COORDINATE MAP. Always set 'anchorText' to the exact short word or phrase from that page's OCR map so ticks, crosses, circles, and underlines snap onto exact text positions.`
       : `- When helpful, set 'anchorText' to the exact short word or phrase on the page where the mark attaches.`,
-    `- Write like a supportive senior human examiner grading directly on a real paper: concise, warm, specific, and natural.`,
+    `- PLAIN, CLEAR FEEDBACK STYLE: Do NOT overcomplicate reasons or write textbook essays. Use simple everyday words explaining WHY it is a mistake (1 short sentence), then put the concise fix in 'correction' (e.g. label: "Rebound area is smaller, so it drops lower.", correction: "Option B").`,
+    `- Format each 'criteria[].examinerNote' as short lines: if wrong/partial, use "Why: <1 short plain sentence>\\nFix: <exact right answer or step>"; if full marks, use "Why: <short plain confirmation>".`,
     `- STRICT ANTI-CLUTTER RULE: Emit AT MOST ONE primary mark ('tick', 'cross', 'strike', 'circle', 'underline', or 'highlight') per distinct step or MCQ question. NEVER stack a cross + circle + strike + highlight on the same line or question.`,
     `- MULTIPLE-CHOICE (MCQ) RULE: For MCQ questions (A/B/C/D checkboxes), place ONE single 'tick' or 'cross' directly beside the student's chosen option/checkbox, plus AT MOST ONE concise 'note' (<= 14 words) explaining why. Do NOT circle the next question or highlight blank margins.`,
     `- NEVER place annotations on headers, footers, barcodes, 'PMT', 'TOTAL FOR SECTION', or 'DO NOT WRITE IN THIS AREA' margins.`,
-    `- Margin 'note' labels must be <= 14 words and must NOT repeat the markCode or 'Q9: 0/1 -' prefix.`,
+    `- Margin 'note' labels must be <= 14 words, plain English, and must NOT repeat the markCode or 'Q9: 0/1 -' prefix.`,
     `- Place 'strike' annotations (width 80-200, height 26-40, tone 'deducted') only across a wrong number, sign, unit, or short word, with 'correction' set to the concise fix.`,
     `- Place 'highlight' annotations (width 110-280, height 24-40) only behind actual formulas or final answers — never empty margins.`,
     `- Use 'stamp' annotations sparingly (max 1 per question, e.g. '3/4' or '1/1', beside the question's total line).`,

@@ -62,7 +62,11 @@ import {
   type PageQueueEntry,
 } from '../utils/checkQueue';
 import { extractPageOcrLayout } from '../utils/ocrExtractor';
-import { countGroundedAnnotations } from '../utils/ocrGrounding';
+import { cleanNoteLabel, countGroundedAnnotations } from '../utils/ocrGrounding';
+import {
+  getScoreTone,
+  parseStructuredFeedback,
+} from '../utils/feedbackFormat';
 import {
   createThumbnailFromImageUrl,
   rasterizeImageToAiJpegDataUrl,
@@ -218,6 +222,7 @@ export function StudioView({
   const [showThumbnails, setShowThumbnails] = useState(true);
   const [inspectorTab, setInspectorTab] =
     useState<StudioInspectorTab>('breakdown');
+  const [correctionFilter, setCorrectionFilter] = useState<'all' | 'deducted' | 'awarded'>('all');
   const [focusNote, setFocusNote] = useState('');
   const [checking, setChecking] = useState(false);
   const [checkProgress, setCheckProgress] = useState<{
@@ -300,6 +305,7 @@ export function StudioView({
     setCommentError(null);
     setFocusExpanded(false);
     setInspectorTab('breakdown');
+    setCorrectionFilter('all');
     setPageQueueMap({});
     setQueueRunSummary(null);
   }, [paper?.id]);
@@ -2507,203 +2513,330 @@ export function StudioView({
                   ) : (
                     <>
                       {/* Marked Corrections Summary */}
-                      {currentPage.annotations.length > 0 && (
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <h3 className="text-xs font-semibold text-slate-700">
-                              Marked Corrections ({currentCorrectionCounts.total})
-                            </h3>
-                            <span className="font-mono text-[11px] tabular-nums text-slate-500">
-                              <span className="text-emerald-700 font-semibold">
-                                {currentCorrectionCounts.awarded} ok
-                              </span>{' '}
-                              ·{' '}
-                              <span className="text-red-700 font-semibold">
-                                {currentCorrectionCounts.deducted} lost
-                              </span>
-                              {currentOcrCounts.grounded > 0 && (
-                                <>
-                                  {' '}
-                                  ·{' '}
-                                  <span className="text-blue-700 font-semibold">
-                                    {currentOcrCounts.grounded} OCR-anchored
-                                  </span>
-                                </>
-                              )}
-                            </span>
-                          </div>
-                          <ul className="space-y-2">
-                            {currentPage.annotations.map((ann) => {
-                              const toneStyle =
-                                ann.tone === 'awarded'
-                                  ? 'border-emerald-200/80 bg-emerald-50/55'
-                                  : ann.tone === 'deducted'
-                                    ? 'border-red-200/80 bg-red-50/60'
-                                    : 'border-blue-200/80 bg-blue-50/55';
-                              const tagColor =
-                                ann.tone === 'awarded'
-                                  ? 'text-emerald-800'
-                                  : ann.tone === 'deducted'
-                                    ? 'text-red-800'
-                                    : 'text-blue-900';
-                              const toneLabel =
-                                ann.tone === 'awarded'
-                                  ? 'Awarded'
-                                  : ann.tone === 'deducted'
-                                    ? 'Deducted'
-                                    : 'Note';
-                              return (
-                                <li
-                                  key={ann.id}
-                                  className={`rounded-xl border px-3 py-2.5 text-xs ${toneStyle}`}
+                      {currentPage.annotations.length > 0 && (() => {
+                        const visibleAnnotations = currentPage.annotations.filter((ann) =>
+                          correctionFilter === 'all' ? true : ann.tone === correctionFilter
+                        );
+                        return (
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h3 className="text-xs font-semibold text-slate-800">
+                                Feedback ({currentCorrectionCounts.total})
+                              </h3>
+                              <div
+                                role="group"
+                                aria-label="Filter marks by result"
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setCorrectionFilter('all')}
+                                  className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
+                                    correctionFilter === 'all'
+                                      ? 'bg-white text-slate-900 shadow-xs'
+                                      : 'text-slate-600 hover:text-slate-900'
+                                  }`}
                                 >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span
-                                      className={`font-mono text-[11px] font-semibold ${tagColor}`}
+                                  All
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setCorrectionFilter('deducted')}
+                                  className={`rounded-md px-2 py-0.5 font-semibold tabular-nums transition-colors ${
+                                    correctionFilter === 'deducted'
+                                      ? 'bg-red-600 text-white shadow-xs'
+                                      : 'text-red-700 hover:bg-red-50'
+                                  }`}
+                                >
+                                  Wrong ({currentCorrectionCounts.deducted})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setCorrectionFilter('awarded')}
+                                  className={`rounded-md px-2 py-0.5 font-semibold tabular-nums transition-colors ${
+                                    correctionFilter === 'awarded'
+                                      ? 'bg-emerald-600 text-white shadow-xs'
+                                      : 'text-emerald-700 hover:bg-emerald-50'
+                                  }`}
+                                >
+                                  Right ({currentCorrectionCounts.awarded})
+                                </button>
+                              </div>
+                            </div>
+
+                            {currentOcrCounts.grounded > 0 && (
+                              <p className="text-[11px] text-slate-500">
+                                <span className="font-mono font-semibold text-blue-700">
+                                  {currentOcrCounts.grounded}
+                                </span>{' '}
+                                marks anchored directly to page text
+                              </p>
+                            )}
+
+                            {visibleAnnotations.length === 0 ? (
+                              <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
+                                No {correctionFilter === 'deducted' ? 'wrong' : 'correct'} marks on this page.
+                              </p>
+                            ) : (
+                              <ul className="space-y-2.5">
+                                {visibleAnnotations.map((ann) => {
+                                  const isWrong = ann.tone === 'deducted';
+                                  const isRight = ann.tone === 'awarded';
+                                  const toneStyle = isRight
+                                    ? 'border-emerald-200 border-l-4 border-l-emerald-600 bg-emerald-50/70'
+                                    : isWrong
+                                      ? 'border-red-200 border-l-4 border-l-red-600 bg-red-50/80'
+                                      : 'border-blue-200 border-l-4 border-l-blue-600 bg-blue-50/70';
+                                  const badgeStyle = isRight
+                                    ? 'bg-emerald-600 text-white'
+                                    : isWrong
+                                      ? 'bg-red-600 text-white'
+                                      : 'bg-blue-700 text-white';
+                                  const toneLabel = isRight
+                                    ? 'Correct'
+                                    : isWrong
+                                      ? 'Wrong'
+                                      : 'Tip';
+                                  const displayLabel = cleanNoteLabel(
+                                    ann.label,
+                                    ann.markCode
+                                  );
+                                  return (
+                                    <li
+                                      key={ann.id}
+                                      className={`rounded-xl border px-3 py-2.5 text-xs ${toneStyle}`}
                                     >
-                                      {toneLabel}
-                                      {ann.markCode ? ` · ${ann.markCode}` : ''}
-                                    </span>
-                                    <div className="flex items-center gap-1 shrink-0">
-                                      {ann.kind === 'strike' && (
-                                        <span className="font-mono text-[10px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5">
-                                          Strike
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                                          {isRight ? (
+                                            <CheckCircle2
+                                              className="h-3.5 w-3.5 text-emerald-700 shrink-0"
+                                              aria-hidden="true"
+                                            />
+                                          ) : isWrong ? (
+                                            <XCircle
+                                              className="h-3.5 w-3.5 text-red-600 shrink-0"
+                                              aria-hidden="true"
+                                            />
+                                          ) : null}
+                                          <span
+                                            className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none ${badgeStyle}`}
+                                          >
+                                            {toneLabel}
+                                          </span>
+                                          {ann.markCode && (
+                                            <span
+                                              className={`font-mono text-[11px] font-bold ${
+                                                isRight
+                                                  ? 'text-emerald-800'
+                                                  : isWrong
+                                                    ? 'text-red-800'
+                                                    : 'text-blue-900'
+                                              }`}
+                                            >
+                                              {ann.markCode}
+                                            </span>
+                                          )}
                                         </span>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          {ann.kind === 'graph' && ann.graphSpec && (
+                                            <span
+                                              className="font-mono text-[10px] font-semibold text-rose-700 bg-white border border-rose-200 rounded px-1.5 py-0.5"
+                                              title={
+                                                ann.graphSpec.title
+                                                  ? `Plotted graph: ${ann.graphSpec.title}`
+                                                  : 'Plotted examiner graph'
+                                              }
+                                            >
+                                              Graph
+                                            </span>
+                                          )}
+                                          {ann.ocrGrounded && (
+                                            <span
+                                              className="font-mono text-[10px] font-semibold text-blue-700 bg-white/90 border border-blue-200 rounded px-1.5 py-0.5"
+                                              title={
+                                                ann.anchorText
+                                                  ? `Snapped to page text: "${ann.anchorText}"`
+                                                  : 'Snapped to OCR word bounding box'
+                                              }
+                                            >
+                                              Pinned
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      {ann.kind === 'strike' && ann.anchorText && (
+                                        <div className="mt-2 pl-0.5">
+                                          <InkStrike
+                                            correction={ann.correction}
+                                            correctionTone="green"
+                                            className="font-hand text-[17px] font-semibold text-slate-900"
+                                          >
+                                            {ann.anchorText}
+                                          </InkStrike>
+                                        </div>
                                       )}
-                                      {ann.kind === 'highlight' && (
-                                        <span className="font-mono text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
-                                          Highlight
-                                        </span>
+
+                                      {displayLabel && (
+                                        <p className="mt-1.5 text-[12px] text-slate-800 leading-relaxed">
+                                          {isWrong && (
+                                            <span className="font-semibold text-red-800 mr-1">
+                                              Why:
+                                            </span>
+                                          )}
+                                          {displayLabel}
+                                        </p>
                                       )}
-                                      {ann.kind === 'graph' && ann.graphSpec && (
-                                        <span
-                                          className="font-mono text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5"
-                                          title={
-                                            ann.graphSpec.title
-                                              ? `Plotted graph: ${ann.graphSpec.title}`
-                                              : 'Plotted examiner graph'
-                                          }
-                                        >
-                                          Graph
-                                        </span>
+
+                                      {ann.kind !== 'strike' && ann.correction && (
+                                        <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-emerald-200 bg-white/90 px-2.5 py-1.5 text-[11px]">
+                                          <span className="font-bold text-emerald-800 shrink-0">
+                                            Fix:
+                                          </span>
+                                          <span className="font-semibold text-emerald-900 leading-snug">
+                                            {ann.correction}
+                                          </span>
+                                        </div>
                                       )}
-                                      {ann.ocrGrounded && (
-                                        <span
-                                          className="font-mono text-[10px] font-semibold text-blue-700 bg-blue-100/80 border border-blue-200 rounded px-1.5 py-0.5"
-                                          title={
-                                            ann.anchorText
-                                              ? `Snapped to OCR text: "${ann.anchorText}"`
-                                              : 'Snapped to OCR word bounding box'
-                                          }
-                                        >
-                                          OCR
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                  {ann.kind === 'strike' && ann.anchorText && (
-                                    <div className="mt-2.5 mb-1 pl-0.5">
-                                      <InkStrike
-                                        correction={ann.correction}
-                                        correctionTone="green"
-                                        className="font-hand text-[17px] font-semibold text-slate-900"
-                                      >
-                                        {ann.anchorText}
-                                      </InkStrike>
-                                    </div>
-                                  )}
-                                  {ann.kind !== 'strike' && ann.correction && (
-                                    <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
-                                      <span aria-hidden="true">→</span>
-                                      <span className="font-hand text-[16px] leading-none">
-                                        {ann.correction}
-                                      </span>
-                                    </div>
-                                  )}
-                                  <p className="mt-1 text-slate-800 leading-snug">
-                                    {ann.label}
-                                  </p>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </div>
-                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* Question Criteria Breakdown */}
                       {currentPage.criteria.length > 0 && (
-                        <div className="space-y-2.5">
-                          <h3 className="text-xs font-semibold text-slate-700">
-                            Question Criteria ({currentPage.criteria.length})
+                        <div className="space-y-2.5 pt-1">
+                          <h3 className="text-xs font-semibold text-slate-800">
+                            Question Breakdown ({currentPage.criteria.length})
                           </h3>
-                          <div className="divide-y divide-slate-100">
+                          <div className="space-y-2.5">
                             {currentPage.criteria.map((item, idx) => {
-                              const fullMarks =
-                                item.awardedMarks >= item.maxMarks;
+                              const tone = getScoreTone(
+                                item.awardedMarks,
+                                item.maxMarks
+                              );
+                              const isFull = tone === 'full';
+                              const isWrong = tone === 'wrong';
                               const pct =
                                 item.maxMarks > 0
                                   ? Math.round(
                                       (item.awardedMarks / item.maxMarks) * 100
                                     )
                                   : 0;
+                              const cardBorder = isFull
+                                ? 'border-emerald-200 border-l-4 border-l-emerald-600 bg-emerald-50/40'
+                                : isWrong
+                                  ? 'border-red-200 border-l-4 border-l-red-600 bg-red-50/50'
+                                  : 'border-amber-200 border-l-4 border-l-amber-500 bg-amber-50/45';
+                              const scoreBadge = isFull
+                                ? 'bg-emerald-600 text-white'
+                                : isWrong
+                                  ? 'bg-red-600 text-white'
+                                  : 'bg-amber-500 text-white';
+                              const feedback = parseStructuredFeedback(
+                                item.examinerNote
+                              );
                               return (
                                 <div
                                   key={`${item.question}-${idx}`}
-                                  className="py-3 first:pt-0 last:pb-0 space-y-2"
+                                  className={`rounded-xl border p-3 space-y-2 ${cardBorder}`}
                                 >
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-                                      {fullMarks ? (
+                                      {isFull ? (
                                         <CheckCircle2
                                           className="h-4 w-4 text-emerald-700 shrink-0"
                                           aria-hidden="true"
                                         />
-                                      ) : (
+                                      ) : isWrong ? (
                                         <XCircle
                                           className="h-4 w-4 text-red-600 shrink-0"
                                           aria-hidden="true"
                                         />
+                                      ) : (
+                                        <span
+                                          className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold text-white shrink-0"
+                                          aria-hidden="true"
+                                        >
+                                          ~
+                                        </span>
                                       )}
                                       <span>{item.question}</span>
                                     </span>
                                     <span
-                                      className={`font-mono text-xs font-bold tabular-nums ${
-                                        fullMarks
-                                          ? 'text-emerald-700'
-                                          : 'text-red-700'
-                                      }`}
+                                      className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${scoreBadge}`}
                                     >
                                       {item.awardedMarks}/{item.maxMarks}
                                     </span>
                                   </div>
 
-                                  <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100">
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/80">
                                     <div
                                       className={`h-full rounded-full ${
-                                        fullMarks
+                                        isFull
                                           ? 'bg-emerald-600'
-                                          : pct >= 50
-                                            ? 'bg-amber-500'
-                                            : 'bg-red-600'
+                                          : isWrong
+                                            ? 'bg-red-600'
+                                            : 'bg-amber-500'
                                       }`}
                                       style={{
-                                        width: `${Math.min(100, pct)}%`,
+                                        width: `${Math.max(isWrong ? 8 : 0, Math.min(100, pct))}%`,
                                       }}
                                     />
                                   </div>
 
-                                  {item.schemePoints.length > 0 && (
-                                    <ul className="space-y-1 text-xs text-slate-600 list-disc pl-5">
-                                      {item.schemePoints.map((pt, pIdx) => (
-                                        <li key={pIdx}>{pt}</li>
-                                      ))}
-                                    </ul>
+                                  {(feedback.why || feedback.fix || feedback.raw) && (
+                                    <div
+                                      className={`rounded-lg border px-2.5 py-2 text-xs space-y-1.5 ${
+                                        isFull
+                                          ? 'border-emerald-200/90 bg-white/90 text-emerald-950'
+                                          : isWrong
+                                            ? 'border-red-200/90 bg-white/95 text-slate-800'
+                                            : 'border-amber-200/90 bg-white/95 text-slate-800'
+                                      }`}
+                                    >
+                                      {feedback.why ? (
+                                        <p className="leading-relaxed">
+                                          <span
+                                            className={`font-bold mr-1 ${
+                                              isFull
+                                                ? 'text-emerald-800'
+                                                : isWrong
+                                                  ? 'text-red-700'
+                                                  : 'text-amber-800'
+                                            }`}
+                                          >
+                                            Why:
+                                          </span>
+                                          {feedback.why}
+                                        </p>
+                                      ) : (
+                                        <p className="leading-relaxed">{feedback.raw}</p>
+                                      )}
+                                      {feedback.fix && (
+                                        <p className="leading-relaxed border-t border-slate-100 pt-1 text-emerald-900">
+                                          <span className="font-bold text-emerald-800 mr-1">
+                                            Fix:
+                                          </span>
+                                          <span className="font-medium">{feedback.fix}</span>
+                                        </p>
+                                      )}
+                                    </div>
                                   )}
 
-                                  {item.examinerNote && (
-                                    <p className="text-xs text-slate-700 bg-slate-50 rounded-md px-3 py-2 border border-slate-200">
-                                      {item.examinerNote}
-                                    </p>
+                                  {item.schemePoints.length > 0 && (
+                                    <ul className="space-y-1 text-[11px] text-slate-600 list-disc pl-4">
+                                      {item.schemePoints.map((pt, pIdx) => (
+                                        <li key={pIdx} className="leading-snug">
+                                          {pt}
+                                        </li>
+                                      ))}
+                                    </ul>
                                   )}
                                 </div>
                               );
@@ -2777,7 +2910,7 @@ export function StudioView({
                       {paperTotals.checkedPages}/{paperTotals.totalPages} checked
                     </span>
                   </div>
-                  <ul className="divide-y divide-slate-100">
+                  <ul className="space-y-1.5">
                     {sortedPages.map((p) => {
                       const active = p.pageNumber === currentPage.pageNumber;
                       const evaluated = isPageEvaluated(p);
@@ -2785,7 +2918,31 @@ export function StudioView({
                         typeof p.pageScoreAwarded === 'number' &&
                         typeof p.pageScoreTotal === 'number' &&
                         p.pageScoreTotal > 0;
+                      const tone = getScoreTone(p.pageScoreAwarded, p.pageScoreTotal);
                       const counts = computeCorrectionCounts([p]);
+                      const rowTone = active
+                        ? 'border-blue-300 bg-blue-50 text-blue-950 font-semibold'
+                        : tone === 'wrong'
+                          ? 'border-red-200 border-l-4 border-l-red-600 bg-red-50/55 hover:bg-red-50 text-slate-800'
+                          : tone === 'partial'
+                            ? 'border-amber-200 border-l-4 border-l-amber-500 bg-amber-50/45 hover:bg-amber-50 text-slate-800'
+                            : tone === 'full'
+                              ? 'border-emerald-200 border-l-4 border-l-emerald-600 bg-emerald-50/45 hover:bg-emerald-50 text-slate-800'
+                              : 'border-slate-200/80 bg-white hover:bg-slate-50 text-slate-700';
+                      const dotColor =
+                        tone === 'wrong'
+                          ? 'bg-red-600'
+                          : tone === 'partial'
+                            ? 'bg-amber-500'
+                            : tone === 'full' || evaluated
+                              ? 'bg-emerald-600'
+                              : 'bg-slate-300';
+                      const scoreColor =
+                        tone === 'wrong'
+                          ? 'text-red-700'
+                          : tone === 'partial'
+                            ? 'text-amber-700'
+                            : 'text-emerald-700';
                       return (
                         <li key={p.pageNumber}>
                           <button
@@ -2794,31 +2951,37 @@ export function StudioView({
                               setSelectedPageNum(p.pageNumber);
                               setInspectorTab('breakdown');
                             }}
-                            className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
-                              active
-                                ? 'bg-blue-50 text-blue-950 font-semibold'
-                                : 'hover:bg-slate-50 text-slate-700'
-                            }`}
+                            className={`flex w-full items-center justify-between gap-3 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${rowTone}`}
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <span
-                                className={`h-2 w-2 rounded-full shrink-0 ${
-                                  evaluated ? 'bg-emerald-600' : 'bg-slate-300'
-                                }`}
+                                className={`h-2 w-2 rounded-full shrink-0 ${dotColor}`}
                                 aria-hidden="true"
                               />
-                              <span className="font-mono">
+                              <span className="font-mono font-semibold">
                                 Page {p.pageNumber}
                               </span>
-                              {counts.total > 0 && (
-                                <span className="text-[11px] text-slate-500 font-normal truncate">
-                                  {counts.total} marks/notes
+                              {(counts.awarded > 0 || counts.deducted > 0) && (
+                                <span className="text-[11px] font-normal truncate">
+                                  {counts.awarded > 0 && (
+                                    <span className="text-emerald-700 font-medium">
+                                      {counts.awarded} ok
+                                    </span>
+                                  )}
+                                  {counts.awarded > 0 && counts.deducted > 0 && (
+                                    <span className="text-slate-400"> · </span>
+                                  )}
+                                  {counts.deducted > 0 && (
+                                    <span className="text-red-700 font-medium">
+                                      {counts.deducted} wrong
+                                    </span>
+                                  )}
                                 </span>
                               )}
                             </div>
-                            <span className="font-mono tabular-nums shrink-0 font-semibold">
+                            <span className="font-mono tabular-nums shrink-0 font-bold">
                               {hasScore ? (
-                                <span className="text-red-700">
+                                <span className={scoreColor}>
                                   {p.pageScoreAwarded}/{p.pageScoreTotal}
                                 </span>
                               ) : evaluated ? (
