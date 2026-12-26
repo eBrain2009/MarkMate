@@ -1,6 +1,7 @@
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { Loader2 } from './components/HandIcons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminDashboardView } from './components/AdminDashboardView';
 import { AuthPage } from './components/AuthPage';
 import { HistoryAnalyticsView } from './components/HistoryAnalyticsView';
 import { LandingPage } from './components/LandingPage';
@@ -67,6 +68,7 @@ import {
 } from './utils/routing';
 import { findCanonicalPaper } from './utils/canonicalPapers';
 import { captureReferralFromUrl } from './utils/referral';
+import { isAdminEmail } from './utils/adminStats';
 import { applyDocumentSeo, buildRouteSeoMeta } from './utils/seo';
 import {
   applyThemeToDocument,
@@ -969,6 +971,8 @@ export default function App() {
     user?.emailVerified && activeProfileUid === user.uid
   );
 
+  const isAdmin = Boolean(user?.emailVerified && isAdminEmail(user.email));
+
   const breadcrumbLabel =
     activeTab === 'library'
       ? 'Shared Library'
@@ -980,10 +984,12 @@ export default function App() {
             ? isViewingOwnChannel
               ? 'My Channel'
               : 'Channel'
-            : 'Plan & Usage';
+            : activeTab === 'admin'
+              ? 'Admin Overview'
+              : 'Plan & Usage';
 
   const showHeaderUploadButton =
-    activeTab !== 'studio' && activeTab !== 'profile';
+    activeTab !== 'studio' && activeTab !== 'profile' && activeTab !== 'admin';
 
   return (
     <div className="workspace-dot-bg flex min-h-screen flex-col text-slate-900">
@@ -993,6 +999,7 @@ export default function App() {
           onSelectTab={setActiveTab}
           subscription={subscription}
           user={user?.emailVerified ? user : null}
+          isAdmin={isAdmin}
           onSignOut={() => void handleSignOut()}
           onRequireAuth={() => openAuth('signin')}
           onOpenMyChannel={handleOpenMyChannel}
@@ -1109,6 +1116,14 @@ export default function App() {
               paymentNotice={paymentNotice}
               onPaymentNotice={setPaymentNotice}
               onRequireAuth={() => openAuth('signin')}
+            />
+          )}
+
+          {activeTab === 'admin' && (
+            <AdminDashboardView
+              user={user?.emailVerified ? user : null}
+              onRequireAuth={() => openAuth('signin')}
+              onBackToLibrary={() => setActiveTab('library')}
             />
           )}
 

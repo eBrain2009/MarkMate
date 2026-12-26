@@ -23,6 +23,11 @@ import {
   isBillingCycleExpired,
 } from './quota.ts';
 import { sanitizeReferralSlug } from './referral.ts';
+import {
+  buildAdminOverviewFromRows,
+  isAdminEmail,
+  type AdminProfileDbRow,
+} from './adminStats.ts';
 
 export interface VerifiedDataUser {
   uid: string;
@@ -391,9 +396,10 @@ export async function handleCloudflareDataRequest(params: {
   pathname: string;
   method: string;
   env: CloudflareStorageEnv;
+  adminEmails?: string;
   verifyUser: () => Promise<VerifiedDataUser | null>;
 }): Promise<Response | null> {
-  const { request, pathname, method, env, verifyUser } = params;
+  const { request, pathname, method, env, adminEmails, verifyUser } = params;
 
   const isDataRoute =
     pathname.startsWith('/api/data/') ||
@@ -1183,6 +1189,87 @@ export async function handleCloudflareDataRequest(params: {
       .bind(user.uid, paperId)
       .run();
     return jsonRes({ ok: true });
+  }
+
+  // --- Admin Overview (Referrals, Revenue & Usage) ---
+  if (pathname === '/api/data/admin/overview' && method === 'GET') {
+    const user = await verifyUser();
+    if (!user || !user.emailVerified) {
+      return jsonRes({ error: 'Verified sign-in required.' }, 401);
+    }
+    if (!isAdminEmail(user.email, adminEmails)) {
+      return jsonRes({ error: 'Admin access required.' }, 403);
+    }
+
+    let referralColumnReady = true;
+    let profiles: AdminProfileDbRow[] = [];
+    try {
+      const { results = [] } = await db
+        .prepare(
+          `SELECT uid, email, display_name, plan_id, subscription_status, checks_limit, checks_used, referred_by, created_at, updated_at
+           FROM user_profiles
+           ORDER BY created_at DESC
+           LIMIT 2000`
+        )
+        .all<AdminProfileDbRow>();
+      profiles = results;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/no such column.*referred_by|referred_by/i.test(msg)) {
+        referralColumnReady = false;
+        const { results = [] } = await db
+          .prepare(
+            `SELECT uid, email, display_name, plan_id, subscription_status, checks_limit, checks_used, created_at, updated_at
+             FROM user_profiles
+             ORDER BY created_at DESC
+             LIMIT 2000`
+          )
+          .all<AdminProfileDbRow>();
+        profiles = results;
+      } else {
+        throw err;
+      }
+    }
+
+    let totalPagesChecked = 0;
+    let checksLast30Days = 0;
+    try {
+      const totalRow = await db
+        .prepare(`SELECT COUNT(*) AS cnt FROM check_ledger`)
+        .first<{ cnt: number }>();
+      totalPagesChecked = Number(totalRow?.cnt ?? 0);
+
+      const cutoffIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      const recentRow = await db
+        .prepare(`SELECT COUNT(*) AS cnt FROM check_ledger WHERE created_at >= ?`)
+        .bind(cutoffIso)
+        .first<{ cnt: number }>();
+      checksLast30Days = Number(recentRow?.cnt ?? 0);
+    } catch {
+      totalPagesChecked = 0;
+      checksLast30Days = 0;
+    }
+
+    let totalPapers = 0;
+    try {
+      const paperRow = await db
+        .prepare(`SELECT COUNT(*) AS cnt FROM papers`)
+        .first<{ cnt: number }>();
+      totalPapers = Number(paperRow?.cnt ?? 0);
+    } catch {
+      totalPapers = 0;
+    }
+
+    const overview = buildAdminOverviewFromRows({
+      profiles,
+      totalPagesChecked,
+      checksLast30Days,
+      totalPapers,
+      referralColumnReady,
+      source: 'cloudflare-d1',
+    });
+
+    return jsonRes(overview, 200, 'no-store');
   }
 
   return null;

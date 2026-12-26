@@ -12,5 +12,6 @@ Disallow: /api/
 Disallow: /signin
 Disallow: /signup
 Disallow: /history
+Disallow: /admin
 
 Sitemap: https://markmate.dev/sitemap.xml

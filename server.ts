@@ -55,6 +55,10 @@ import {
   sanitizeReferralSlug,
 } from './src/utils/referral.ts';
 import {
+  buildAdminOverviewFromRows,
+  isAdminEmail,
+} from './src/utils/adminStats.ts';
+import {
   canRunPaperCheck,
   consumePaperCheck,
   switchSubscriptionPlan,
@@ -797,6 +801,29 @@ async function startServer() {
       );
       res.status(status).json({ error: message });
     }
+  });
+
+  app.get('/api/data/admin/overview', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({ error: 'Verified sign-in required.' });
+      return;
+    }
+    if (!isAdminEmail(verifiedUser.email, process.env.ADMIN_EMAILS)) {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+    const store = loadStore();
+    const overview = buildAdminOverviewFromRows({
+      profiles: [],
+      totalPagesChecked: store.subscription.checksUsed || 0,
+      checksLast30Days: store.subscription.checksUsed || 0,
+      totalPapers: Array.isArray(store.papers) ? store.papers.length : 0,
+      referralColumnReady: true,
+      source: 'express-local',
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(overview);
   });
 
   app.post('/api/compliance/report', (req, res) => {

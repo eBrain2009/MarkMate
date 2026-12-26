@@ -6,6 +6,7 @@ import {
   LogIn,
   LogOut,
   PenTool,
+  ShieldCheck,
   UserRound,
 } from './HandIcons';
 import type { SubscriptionState } from '../types';
@@ -24,13 +25,15 @@ export type WorkspaceTab =
   | 'studio'
   | 'history'
   | 'profile'
-  | 'billing';
+  | 'billing'
+  | 'admin';
 
 interface SidebarProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
   subscription: SubscriptionState;
   user: User | null;
+  isAdmin?: boolean;
   onSignOut: () => void;
   onRequireAuth: () => void;
   onOpenMyChannel: () => void;
@@ -55,6 +58,7 @@ export function Sidebar({
   onSelectTab,
   subscription,
   user,
+  isAdmin = false,
   onSignOut,
   onRequireAuth,
   onOpenMyChannel,
@@ -117,6 +121,21 @@ export function Sidebar({
                 </button>
               );
             })}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onSelectTab('admin')}
+                aria-current={activeTab === 'admin' ? 'page' : undefined}
+                className={`mt-2 flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-800 ${
+                  activeTab === 'admin'
+                    ? 'paper-btn-ink font-semibold'
+                    : 'text-slate-700 border border-dashed border-slate-300/80 hover:bg-slate-100/80 hover:text-slate-900 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-white/5'
+                }`}
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Admin Overview</span>
+              </button>
+            )}
           </nav>
         </div>
 
@@ -248,6 +267,21 @@ export function Sidebar({
           >
             {remaining.toLocaleString()} cr
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onSelectTab('admin')}
+              aria-label="Admin Overview"
+              title="Admin Overview"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-md border ${
+                activeTab === 'admin'
+                  ? 'border-blue-800 bg-blue-800 text-white'
+                  : 'border-slate-200 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
           <ThemeToggle
             theme={theme}
             onToggle={onToggleTheme}

@@ -104,6 +104,9 @@ export function parseAppRoute(pathname: string): AppRoute {
   if (path === '/plan') {
     return { kind: 'workspace', tab: 'billing' };
   }
+  if (path === '/admin') {
+    return { kind: 'workspace', tab: 'admin' };
+  }
 
   return { kind: 'home' };
 }
@@ -137,6 +140,8 @@ export function buildWorkspacePath(
     }
     case 'billing':
       return '/plan';
+    case 'admin':
+      return '/admin';
   }
 }
 

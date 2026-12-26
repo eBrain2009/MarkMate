@@ -59,6 +59,7 @@ export interface EdgeRuntimeEnv extends CloudflareStorageEnv {
   FIREBASE_WEB_API_KEY?: string;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  ADMIN_EMAILS?: string;
 }
 
 export interface EdgeVerifiedUser {
@@ -375,6 +376,7 @@ export async function handleEdgeApiRequest(
     pathname,
     method,
     env,
+    adminEmails: env.ADMIN_EMAILS,
     verifyUser: () =>
       verifyFirebaseIdTokenEdge(
         request.headers.get('Authorization'),

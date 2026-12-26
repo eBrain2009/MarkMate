@@ -1045,4 +1045,97 @@ test('Cloudflare edge POST /api/payments/dodo/checkout includes referred_by from
 });
 
 
+test('Cloudflare edge POST /api/payments/dodo/checkout includes referred_by from D1 user_profiles and optional discount_code', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedDodoBody: Record<string, unknown> | null = null;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_creator_fan',
+              email: 'viewer@example.com',
+              emailVerified: true,
+              displayName: 'Viewer',
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/checkouts')) {
+      capturedDodoBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          checkout_url: 'https://checkout.dodopayments.com/session/cks_ref_1',
+          session_id: 'cks_ref_1',
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  const mockDb = {
+    prepare(sql: string) {
+      const stmt = {
+        bind(..._args: unknown[]) {
+          return stmt;
+        },
+        async first<T>(): Promise<T | null> {
+          if (sql.includes('SELECT referred_by FROM user_profiles')) {
+            return { referred_by: 'dr_nadira_yt' } as T;
+          }
+          return null;
+        },
+        async all<T>() {
+          return { results: [] as T[] };
+        },
+        async run() {
+          return { success: true };
+        },
+      };
+      return stmt;
+    },
+  };
+
+  try {
+    const res = await handleEdgeApiRequest(
+      new Request('https://markmate.dev/api/payments/dodo/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+          Origin: 'https://markmate.dev',
+        },
+        body: JSON.stringify({
+          referredBy: 'should_not_override_d1',
+          discountCode: ' yt-save10! ',
+        }),
+      }),
+      { ...TEST_ENV, DB: mockDb },
+      'firebase-key'
+    );
+    assert.equal(res.status, 200);
+    if (!capturedDodoBody) {
+      assert.fail('Expected Dodo checkout request body');
+    }
+    const body = capturedDodoBody as {
+      metadata?: Record<string, string>;
+      discount_code?: string;
+      feature_flags?: { allow_discount_code?: boolean };
+    };
+    assert.equal(body.metadata?.referred_by, 'dr_nadira_yt');
+    assert.equal(body.metadata?.promo_code, 'YT-SAVE10');
+    assert.equal(body.discount_code, 'YT-SAVE10');
+    assert.equal(body.feature_flags?.allow_discount_code, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
 

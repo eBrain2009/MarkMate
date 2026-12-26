@@ -165,6 +165,14 @@ export function buildRouteSeoMeta(input: SeoRouteInput): SeoMetaResult {
         canonicalUrl: `${baseUrl}/history`,
         robots: 'noindex, nofollow',
       };
+    case 'admin':
+      return {
+        title: 'Admin Overview | MarkMate',
+        description:
+          'Private MarkMate admin dashboard for creator referrals, active Pro revenue, and page-checking usage.',
+        canonicalUrl: `${baseUrl}/admin`,
+        robots: 'noindex, nofollow',
+      };
     case 'profile': {
       const name = input.selectedProfileName?.trim();
       const canonicalPath = input.selectedProfileUid

@@ -206,3 +206,143 @@ test('Cloudflare data API returns 503 cleanly when D1 binding is missing', async
   assert.ok(res);
   assert.equal(res.status, 503);
 });
+
+test('Cloudflare admin overview returns 401 when unauthenticated and 403 for non-admin users', async () => {
+  const db = createFakeD1(() => ({}));
+  const req = new Request('https://markmate.dev/api/data/admin/overview', {
+    method: 'GET',
+  });
+
+  const unauthRes = await handleCloudflareDataRequest({
+    request: req,
+    pathname: '/api/data/admin/overview',
+    method: 'GET',
+    env: { DB: db },
+    verifyUser: async () => null,
+  });
+  assert.ok(unauthRes);
+  assert.equal(unauthRes.status, 401);
+
+  const nonAdminRes = await handleCloudflareDataRequest({
+    request: req,
+    pathname: '/api/data/admin/overview',
+    method: 'GET',
+    env: { DB: db },
+    adminEmails: 'owner@markmate.dev',
+    verifyUser: async () => VERIFIED_USER,
+  });
+  assert.ok(nonAdminRes);
+  assert.equal(nonAdminRes.status, 403);
+});
+
+test('Cloudflare admin overview aggregates referrals for verified admin and falls back when referred_by column is missing', async () => {
+  const adminUser = {
+    uid: 'uid_admin',
+    email: 'owner@markmate.dev',
+    emailVerified: true,
+    displayName: 'Owner',
+  };
+
+  // Case 1: referred_by column exists
+  const fullDb = createFakeD1((sql) => {
+    if (sql.includes('FROM user_profiles')) {
+      return {
+        results: [
+          {
+            uid: 'u1',
+            email: 'p1@example.com',
+            display_name: 'Student 1',
+            plan_id: 'pro_20',
+            subscription_status: 'active',
+            checks_limit: 500,
+            checks_used: 20,
+            referred_by: 'yt_math',
+            created_at: '2026-12-25T10:00:00.000Z',
+            updated_at: '2026-12-25T10:00:00.000Z',
+          },
+        ],
+      };
+    }
+    if (sql.includes('FROM check_ledger')) {
+      return { first: { cnt: 20 } };
+    }
+    if (sql.includes('FROM papers')) {
+      return { first: { cnt: 4 } };
+    }
+    return {};
+  });
+
+  const okRes = await handleCloudflareDataRequest({
+    request: new Request('https://markmate.dev/api/data/admin/overview', { method: 'GET' }),
+    pathname: '/api/data/admin/overview',
+    method: 'GET',
+    env: { DB: fullDb },
+    adminEmails: 'owner@markmate.dev',
+    verifyUser: async () => adminUser,
+  });
+  assert.ok(okRes);
+  assert.equal(okRes.status, 200);
+  const okData = (await okRes.json()) as {
+    referralColumnReady: boolean;
+    summary: { activeProUsers: number; estimatedMrrUsd: number; totalPapers: number };
+    referrals: Array<{ creatorRef: string; activeProUsers: number }>;
+  };
+  assert.equal(okData.referralColumnReady, true);
+  assert.equal(okData.summary.activeProUsers, 1);
+  assert.equal(okData.summary.estimatedMrrUsd, 20);
+  assert.equal(okData.summary.totalPapers, 4);
+  assert.equal(okData.referrals[0].creatorRef, 'yt_math');
+
+  // Case 2: D1 without migration 0002 (missing referred_by column)
+  const legacyDb = createFakeD1((sql) => {
+    if (sql.includes('referred_by')) {
+      throw new Error('D1_ERROR: no such column: referred_by');
+    }
+    if (sql.includes('FROM user_profiles')) {
+      return {
+        results: [
+          {
+            uid: 'u2',
+            email: 'p2@example.com',
+            display_name: 'Student 2',
+            plan_id: 'starter_free',
+            subscription_status: 'active',
+            checks_limit: 15,
+            checks_used: 3,
+            created_at: '2026-12-24T10:00:00.000Z',
+            updated_at: '2026-12-24T10:00:00.000Z',
+          },
+        ],
+      };
+    }
+    if (sql.includes('FROM check_ledger')) {
+      return { first: { cnt: 3 } };
+    }
+    if (sql.includes('FROM papers')) {
+      return { first: { cnt: 1 } };
+    }
+    return {};
+  });
+
+  const fallbackRes = await handleCloudflareDataRequest({
+    request: new Request('https://markmate.dev/api/data/admin/overview', { method: 'GET' }),
+    pathname: '/api/data/admin/overview',
+    method: 'GET',
+    env: { DB: legacyDb },
+    adminEmails: 'owner@markmate.dev',
+    verifyUser: async () => adminUser,
+  });
+  assert.ok(fallbackRes);
+  assert.equal(fallbackRes.status, 200);
+  const fallbackData = (await fallbackRes.json()) as {
+    referralColumnReady: boolean;
+    summary: { totalUsers: number; referredUsers: number };
+    referrals: Array<{ creatorRef: string; isOrganic: boolean }>;
+  };
+  assert.equal(fallbackData.referralColumnReady, false);
+  assert.equal(fallbackData.summary.totalUsers, 1);
+  assert.equal(fallbackData.summary.referredUsers, 0);
+  assert.equal(fallbackData.referrals[0].creatorRef, 'organic');
+  assert.equal(fallbackData.referrals[0].isOrganic, true);
+});
+

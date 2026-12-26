@@ -642,6 +642,34 @@ export function SubscriptionView({
                   </p>
                 </div>
 
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="dodo-promo-input"
+                    className="block text-[11px] font-medium text-slate-600"
+                  >
+                    Creator or promo code <span className="text-slate-400">(optional)</span>
+                  </label>
+                  <input
+                    id="dodo-promo-input"
+                    type="text"
+                    value={promoInput}
+                    onChange={(e) => setPromoInput(e.target.value)}
+                    placeholder="e.g. YOUTUBE10"
+                    maxLength={32}
+                    disabled={processing}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono uppercase tracking-wide text-slate-900 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                  />
+                  {storedRef && (
+                    <p className="text-[11px] text-emerald-700">
+                      Creator referral linked:{' '}
+                      <span className="font-mono font-semibold">{storedRef}</span>
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-500">
+                    Discount codes can also be entered directly on the Dodo checkout screen.
+                  </p>
+                </div>
+
                 <button
                   type="button"
                   disabled={processing || verifying}

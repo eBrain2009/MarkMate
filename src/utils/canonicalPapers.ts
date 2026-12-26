@@ -254,6 +254,7 @@ Disallow: /api/
 Disallow: /signin
 Disallow: /signup
 Disallow: /history
+Disallow: /admin
 
 Sitemap: ${cleanBase}/sitemap.xml
 `;
