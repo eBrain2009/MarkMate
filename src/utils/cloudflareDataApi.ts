@@ -629,12 +629,12 @@ export async function handleCloudflareDataRequest(params: {
     }
     const now = new Date().toISOString();
     await db
-      .prepare(`UPDATE papers SET is_community_shared = ?, updated_at = ? WHERE id = ?`)
-      .bind(nextShared, now, paperId)
+      .prepare(`UPDATE papers SET is_community_shared = ?, updated_at = ? WHERE id = ? AND owner_id = ?`)
+      .bind(nextShared, now, paperId, user.uid)
       .run();
     await db
-      .prepare(`UPDATE paper_pages SET is_community_shared = ? WHERE paper_id = ?`)
-      .bind(nextShared, paperId)
+      .prepare(`UPDATE paper_pages SET is_community_shared = ? WHERE paper_id = ? AND owner_id = ?`)
+      .bind(nextShared, paperId, user.uid)
       .run();
     return jsonRes({ ok: true, isCommunityShared: Boolean(nextShared) });
   }
@@ -664,8 +664,8 @@ export async function handleCloudflareDataRequest(params: {
       .bind(paperId)
       .first<StoragePaperRow>();
     if (!paperRow) return jsonRes({ error: 'Paper not found.' }, 404);
-    if (paperRow.owner_id !== user.uid && !paperRow.is_community_shared) {
-      return jsonRes({ error: 'Access denied.' }, 403);
+    if (paperRow.owner_id !== user.uid) {
+      return jsonRes({ error: 'Only the paper owner can save checks to this paper.' }, 403);
     }
 
     const pageInputs = Array.isArray(body?.pages) ? body.pages.slice(0, 60) : [];
@@ -729,7 +729,8 @@ export async function handleCloudflareDataRequest(params: {
             criteria_json = excluded.criteria_json,
             page_score_awarded = excluded.page_score_awarded,
             page_score_total = excluded.page_score_total,
-            last_checked_at = excluded.last_checked_at`
+            last_checked_at = excluded.last_checked_at
+          WHERE paper_pages.owner_id = excluded.owner_id`
         )
         .bind(
           paperId,
@@ -790,9 +791,9 @@ export async function handleCloudflareDataRequest(params: {
              mark_scheme_summary = ?,
              mark_scheme_sources_json = ?,
              updated_at = ?
-         WHERE id = ?`
+         WHERE id = ? AND owner_id = ?`
       )
-      .bind(summary ?? null, JSON.stringify(sources), now, paperId)
+      .bind(summary ?? null, JSON.stringify(sources), now, paperId, user.uid)
       .run();
 
     return jsonRes({

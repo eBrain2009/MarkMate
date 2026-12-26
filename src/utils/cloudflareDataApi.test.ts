@@ -346,3 +346,65 @@ test('Cloudflare admin overview aggregates referrals for verified admin and fall
   assert.equal(fallbackData.referrals[0].isOrganic, true);
 });
 
+test('Cloudflare data API blocks non-owner from saving checks or toggling share on another user community-shared paper', async () => {
+  let wroteAnything = false;
+  const db = createFakeD1((sql) => {
+    if (/^(INSERT|UPDATE|DELETE)/i.test(sql.trim())) {
+      wroteAnything = true;
+    }
+    if (sql.includes('FROM papers')) {
+      return {
+        first: {
+          id: 'paper-shared-1',
+          owner_id: 'uid_alice',
+          is_community_shared: 1,
+          title: 'Shared Physics Paper',
+          board: 'Edexcel',
+          paper_code: 'WPH11',
+        },
+      };
+    }
+    return {};
+  });
+
+  const checkRes = await handleCloudflareDataRequest({
+    request: new Request('https://markmate.dev/api/storage/papers/paper-shared-1/checks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pages: [{ pageNumber: 1, pageScoreAwarded: 5, pageScoreTotal: 10 }],
+      }),
+    }),
+    pathname: '/api/storage/papers/paper-shared-1/checks',
+    method: 'POST',
+    env: { DB: db },
+    verifyUser: async () => ({
+      uid: 'uid_bob',
+      email: 'bob@example.com',
+      emailVerified: true,
+    }),
+  });
+  assert.ok(checkRes);
+  assert.equal(checkRes.status, 403);
+
+  const shareRes = await handleCloudflareDataRequest({
+    request: new Request('https://markmate.dev/api/storage/papers/paper-shared-1/share', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isCommunityShared: false }),
+    }),
+    pathname: '/api/storage/papers/paper-shared-1/share',
+    method: 'PATCH',
+    env: { DB: db },
+    verifyUser: async () => ({
+      uid: 'uid_bob',
+      email: 'bob@example.com',
+      emailVerified: true,
+    }),
+  });
+  assert.ok(shareRes);
+  assert.equal(shareRes.status, 403);
+  assert.equal(wroteAnything, false);
+});
+
+

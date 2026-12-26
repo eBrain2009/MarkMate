@@ -539,7 +539,12 @@ async function startServer() {
     }
   });
 
-  app.post('/api/papers', (req, res) => {
+  app.post('/api/papers', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({ error: 'Sign in with a verified account to save papers.' });
+      return;
+    }
     const body = req.body as {
       title?: unknown;
       board?: unknown;
@@ -603,6 +608,7 @@ async function startServer() {
 
     const newPaper: PastPaper = {
       id: `paper-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      ownerId: verifiedUser.uid,
       title: title.slice(0, 120),
       board: board as ExamBoard,
       subject: subject.slice(0, 60),
@@ -624,11 +630,20 @@ async function startServer() {
     res.status(201).json({ paper: newPaper });
   });
 
-  app.patch('/api/papers/:id/share', (req, res) => {
+  app.patch('/api/papers/:id/share', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({ error: 'Verified sign-in required.' });
+      return;
+    }
     const store = loadStore();
     const paper = store.papers.find((p) => p.id === req.params.id);
     if (!paper) {
       res.status(404).json({ error: 'Past paper not found.' });
+      return;
+    }
+    if (!paper.ownerId || paper.ownerId !== verifiedUser.uid) {
+      res.status(403).json({ error: 'Only the paper owner can change sharing.' });
       return;
     }
     const nextShared = Boolean(req.body?.isCommunityShared);
@@ -638,6 +653,11 @@ async function startServer() {
   });
 
   app.post('/api/papers/:id/check', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({ error: 'Verified sign-in required.' });
+      return;
+    }
     const store = loadStore();
     const quotaGate = canRunPaperCheck(store.subscription);
     if (!quotaGate.allowed) {
@@ -648,6 +668,10 @@ async function startServer() {
     const paper = store.papers.find((p) => p.id === req.params.id);
     if (!paper) {
       res.status(404).json({ error: 'Past paper not found.' });
+      return;
+    }
+    if (!paper.ownerId || paper.ownerId !== verifiedUser.uid) {
+      res.status(403).json({ error: 'Only the paper owner can edit or save checks to this paper.' });
       return;
     }
 
@@ -710,11 +734,20 @@ async function startServer() {
     }
   });
 
-  app.post('/api/papers/:id/pages/:pageNumber/annotated-image', (req, res) => {
+  app.post('/api/papers/:id/pages/:pageNumber/annotated-image', async (req, res) => {
+    const verifiedUser = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!verifiedUser || !verifiedUser.emailVerified) {
+      res.status(401).json({ error: 'Verified sign-in required.' });
+      return;
+    }
     const store = loadStore();
     const paper = store.papers.find((p) => p.id === req.params.id);
     if (!paper) {
       res.status(404).json({ error: 'Past paper not found.' });
+      return;
+    }
+    if (!paper.ownerId || paper.ownerId !== verifiedUser.uid) {
+      res.status(403).json({ error: 'Only the paper owner can edit pages of this paper.' });
       return;
     }
     const pageNumber = Number(req.params.pageNumber);

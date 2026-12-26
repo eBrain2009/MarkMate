@@ -447,6 +447,17 @@ export async function handleEdgeApiRequest(
     if (!title) {
       return jsonResponse({ error: 'Paper title is required.' }, 400);
     }
+    const existingPaper = await env.DB.prepare(
+      `SELECT owner_id FROM papers WHERE id = ? LIMIT 1`
+    )
+      .bind(paperId)
+      .first<{ owner_id: string }>();
+    if (existingPaper && existingPaper.owner_id !== verifiedUser.uid) {
+      return jsonResponse(
+        { error: 'Only the paper owner can update this paper.' },
+        403
+      );
+    }
     const now = new Date().toISOString();
     const board = VALID_BOARD_SET.has(String(body?.board))
       ? String(body?.board)
@@ -549,6 +560,14 @@ export async function handleEdgeApiRequest(
         if (ownerRow && ownerRow.owner_id !== verifiedUser.uid) {
           return jsonResponse({ error: 'Only the paper owner can overwrite pages.' }, 403);
         }
+        const pageOwnerRow = await env.DB.prepare(
+          `SELECT owner_id FROM paper_pages WHERE paper_id = ? AND page_number = ? LIMIT 1`
+        )
+          .bind(paperId, pageNumber)
+          .first<{ owner_id: string }>();
+        if (pageOwnerRow && pageOwnerRow.owner_id !== verifiedUser.uid) {
+          return jsonResponse({ error: 'Only the paper owner can overwrite pages.' }, 403);
+        }
       }
       const body = await parseJsonBody<{ dataUrl?: unknown }>(request);
       const decoded =
@@ -570,7 +589,8 @@ export async function handleEdgeApiRequest(
           `INSERT INTO paper_pages (
             paper_id, page_number, owner_id, is_community_shared, ${keyCol}
           ) VALUES (?, ?, ?, 0, ?)
-          ON CONFLICT(paper_id, page_number) DO UPDATE SET ${keyCol} = excluded.${keyCol}`
+          ON CONFLICT(paper_id, page_number) DO UPDATE SET ${keyCol} = excluded.${keyCol}
+          WHERE paper_pages.owner_id = excluded.owner_id`
         )
           .bind(paperId, pageNumber, verifiedUser.uid, r2Key)
           .run();

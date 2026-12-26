@@ -1137,5 +1137,104 @@ test('Cloudflare edge POST /api/payments/dodo/checkout includes referred_by from
   }
 });
 
+test('Cloudflare edge blocks non-owner from overwriting another user paper or page image with 403', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('identitytoolkit.googleapis.com')) {
+      return new Response(
+        JSON.stringify({
+          users: [
+            {
+              localId: 'uid_attacker',
+              email: 'attacker@example.com',
+              emailVerified: true,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
 
+  let wroteToD1 = false;
+  let wroteToR2 = false;
+  const mockDb = {
+    prepare(sql: string) {
+      const stmt = {
+        bind() {
+          return stmt;
+        },
+        async first<T>() {
+          if (sql.includes('FROM papers')) {
+            return { owner_id: 'uid_victim' } as T;
+          }
+          if (sql.includes('FROM paper_pages')) {
+            return { owner_id: 'uid_victim' } as T;
+          }
+          return null;
+        },
+        async all<T>() {
+          return { results: [] as T[] };
+        },
+        async run() {
+          wroteToD1 = true;
+          return { success: true };
+        },
+      };
+      return stmt;
+    },
+  };
+  const mockBucket = {
+    async get() {
+      return null;
+    },
+    async put() {
+      wroteToR2 = true;
+    },
+    async delete() {
+      // no-op
+    },
+  };
 
+  try {
+    const paperRes = await handleEdgeApiRequest(
+      new Request('https://markmate.dev/api/storage/papers', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          id: 'paper-victim-1',
+          title: 'Hijacked Title',
+          board: 'Edexcel',
+        }),
+      }),
+      { ...TEST_ENV, DB: mockDb, PAPERS_BUCKET: mockBucket },
+      'firebase-key'
+    );
+    assert.equal(paperRes.status, 403);
+
+    const pageRes = await handleEdgeApiRequest(
+      new Request('https://markmate.dev/api/storage/pages/paper-victim-1/1', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer fake-firebase-token',
+        },
+        body: JSON.stringify({
+          dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        }),
+      }),
+      { ...TEST_ENV, DB: mockDb, PAPERS_BUCKET: mockBucket },
+      'firebase-key'
+    );
+    assert.equal(pageRes.status, 403);
+    assert.equal(wroteToD1, false);
+    assert.equal(wroteToR2, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

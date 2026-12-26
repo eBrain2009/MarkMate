@@ -740,6 +740,52 @@ export async function toggleFirestorePaperShare(
   }
 }
 
+async function resolveDataUrlForFork(url: string): Promise<string> {
+  if (url.startsWith('data:image/')) return url;
+  if (!url.startsWith('/api/storage/pages/')) return url;
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) return url;
+    const blob = await resp.blob();
+    return await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () =>
+        resolve(typeof reader.result === 'string' ? reader.result : url);
+      reader.onerror = () => resolve(url);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return url;
+  }
+}
+
+async function forkForeignPaperInCloudflare(
+  uid: string,
+  displayName: string,
+  paper: PastPaper
+): Promise<PastPaper> {
+  const copiedPages = await Promise.all(
+    paper.pages.slice(0, 60).map(async (p) => ({
+      originalImageUrl: await resolveDataUrlForFork(p.originalImageUrl),
+    }))
+  );
+  const nextTitle = paper.title.endsWith('(Annotated)')
+    ? paper.title
+    : `${paper.title} (Annotated)`;
+  return cfCreatePaper(uid, {
+    title: nextTitle.slice(0, 120),
+    board: paper.board,
+    subject: paper.subject,
+    paperCode: paper.paperCode,
+    session: paper.session,
+    level: paper.level,
+    sharedBy: (displayName || 'MarkMate Member').slice(0, 60),
+    isCommunityShared: false,
+    totalMarks: paper.totalMarks,
+    pages: copiedPages,
+  });
+}
+
 export async function saveExaminerCheckToFirestore(params: {
   uid: string;
   displayName: string;
@@ -756,8 +802,12 @@ export async function saveExaminerCheckToFirestore(params: {
   chargePages?: number;
 }): Promise<PastPaper> {
   if (await detectCloudflareBackend()) {
+    const targetPaper =
+      params.paper.ownerId === params.uid
+        ? params.paper
+        : await forkForeignPaperInCloudflare(params.uid, params.displayName, params.paper);
     const res = await cfSaveChecks({
-      paper: params.paper,
+      paper: targetPaper,
       markSchemeSummary: params.markSchemeSummary,
       markSchemeSources: params.markSchemeSources,
       pages: [
@@ -950,8 +1000,12 @@ export async function saveFullPaperExaminerCheckToFirestore(params: {
   chargePages?: number;
 }): Promise<PastPaper> {
   if (await detectCloudflareBackend()) {
+    const targetPaper =
+      params.paper.ownerId === params.uid
+        ? params.paper
+        : await forkForeignPaperInCloudflare(params.uid, params.displayName, params.paper);
     const res = await cfSaveChecks({
-      paper: params.paper,
+      paper: targetPaper,
       markSchemeSummary: params.markSchemeSummary,
       markSchemeSources: params.markSchemeSources,
       pages: params.checkedPages,
